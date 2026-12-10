@@ -1,0 +1,3053 @@
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local Lighting = game:GetService("Lighting")
+local MarketplaceService = game:GetService("MarketplaceService")
+
+local plr = Players.LocalPlayer
+while not plr do
+	task.wait(0.1)
+	plr = Players.LocalPlayer
+end
+
+-- config utama
+local LICENSE_KEY = "" -- isi key kalau mau langsung bypass, contoh: "VERON-W-XXXXXX-XXXX"
+local LOGO_FILE = "veron_v.png"
+local WORKSPACE_DIR = "VeronHub_Sawit"
+
+local KEY_SALT = "CHIMERA_VERON_SAWIT_2026"
+local KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+local DAY_SECONDS = 86400
+local WEEK_SECONDS = 604800
+local MONTH_SECONDS = 2592000 -- 30 hari
+local LICENSE_FILE = WORKSPACE_DIR .. "/license.dat"
+local USED_FILE = WORKSPACE_DIR .. "/used_keys.dat"
+
+-- setelan gerak & jarak
+local CP_DELAY = 1.8
+local MAX_CP = 40
+local WALK_FAST = 68
+local JUMP_FAST = 82
+local AIR_FAST = 72
+local FLY_SPD = 45
+local CARRY_DIST = 22
+local CARRY_GAP = 3.5
+local BRING_GAP = 3.5
+local SPIN_DIST = 25
+local FLING_DIST = 18
+local RECORD_INTERVAL = 0.08
+
+local pal = {
+	backdrop = Color3.fromRGB(15, 11, 13),
+	panel = Color3.fromRGB(22, 15, 18),
+	row = Color3.fromRGB(28, 19, 23),
+	rowHover = Color3.fromRGB(36, 24, 29),
+	inputBg = Color3.fromRGB(13, 9, 11),
+	border = Color3.fromRGB(58, 22, 30),
+	accent = Color3.fromRGB(185, 28, 54),
+	accentBright = Color3.fromRGB(224, 48, 78),
+	offSw = Color3.fromRGB(46, 32, 38),
+	text = Color3.fromRGB(242, 236, 238),
+	muted = Color3.fromRGB(168, 146, 154),
+	ok = Color3.fromRGB(95, 215, 135),
+	err = Color3.fromRGB(235, 75, 95)
+}
+
+-- Perbaikan: Langsung gunakan PlayerGui agar selalu tampil di Delta Mobile
+local uiParent = plr:FindFirstChild("PlayerGui") or plr:WaitForChild("PlayerGui", 10)
+if not uiParent then
+	local okCore = pcall(function()
+		local _ = CoreGui.Name
+	end)
+	if okCore then
+		uiParent = CoreGui
+	end
+end
+if not uiParent then return end
+
+-- bersihin sisa ui lama kalau script di-re-execute
+local rootsToClean = {uiParent}
+pcall(function() table.insert(rootsToClean, CoreGui) end)
+if type(gethui) == "function" then
+	pcall(function() table.insert(rootsToClean, gethui()) end)
+end
+
+for _, root in ipairs(rootsToClean) do
+	if root then
+		pcall(function()
+			for _, v in ipairs(root:GetChildren()) do
+				if string.find(v.Name, "VeronMountSawit") then
+					v:Destroy()
+				end
+			end
+		end)
+	end
+end
+
+local logoAsset = ""
+if LOGO_FILE ~= "" then
+	if string.find(LOGO_FILE, "^rbxassetid://") then
+		logoAsset = LOGO_FILE
+	elseif type(getcustomasset) == "function" then
+		local ok, res = pcall(getcustomasset, LOGO_FILE)
+		if ok and type(res) == "string" then logoAsset = res end
+	end
+end
+
+local function formatRemaining(sec)
+	sec = math.max(0, math.floor(sec))
+	local days = math.floor(sec / 86400)
+	local hours = math.floor((sec % 86400) / 3600)
+	local mins = math.floor((sec % 3600) / 60)
+	if days > 0 then
+		return string.format("%dd %dh", days, hours)
+	elseif hours > 0 then
+		return string.format("%dh %dm", hours, mins)
+	else
+		return string.format("%dm", math.max(1, mins))
+	end
+end
+
+local function computeKeySig(tierCode, payload)
+	local raw = KEY_SALT .. ":" .. tierCode .. ":" .. payload
+	local sum = 0
+	for i = 1, #raw do
+		sum = (sum + string.byte(raw, i) * i) % 32768
+	end
+	local out = {}
+	for i = 1, 4 do
+		local idx = ((sum + i * 7) % #KEY_ALPHABET) + 1
+		out[i] = string.sub(KEY_ALPHABET, idx, idx)
+	end
+	return table.concat(out)
+end
+
+local TIERS = {
+	D = {plan = "PER DAY", badge = "1 DAY", seconds = DAY_SECONDS, msg = "Per Day license active (24h)"},
+	W = {plan = "PER WEEK", badge = "7 DAYS", seconds = WEEK_SECONDS, msg = "Per Week license active (7d)"},
+	M = {plan = "PER MONTH", badge = "1 MONTH", seconds = MONTH_SECONDS, msg = "Per Month license active (30d)"}
+}
+
+-- penyimpanan lokal
+local function hasFs()
+	return type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+end
+
+local function ensureDir()
+	if type(makefolder) == "function" then
+		pcall(makefolder, WORKSPACE_DIR)
+	end
+end
+
+local function readText(path)
+	if not hasFs() then return nil end
+	local okE, exists = pcall(isfile, path)
+	if not okE or not exists then return nil end
+	local okR, raw = pcall(readfile, path)
+	if okR and type(raw) == "string" then return raw end
+	return nil
+end
+
+local function saveLicense(info)
+	if not hasFs() or not info or not info.key then return end
+	ensureDir()
+	pcall(writefile, LICENSE_FILE, info.key .. "|" .. tostring(info.expiresAt or 0))
+end
+
+local function loadSavedLicense()
+	local raw = readText(LICENSE_FILE)
+	if not raw then return nil end
+	local key, exp = string.match(raw, "^%s*([^|%s]+)|(%d+)%s*$")
+	if not key then return nil end
+	exp = tonumber(exp)
+	return key, ((exp and exp > 0) and exp or nil)
+end
+
+local function clearSavedLicense()
+	if type(delfile) == "function" and type(isfile) == "function" then
+		pcall(function()
+			if isfile(LICENSE_FILE) then delfile(LICENSE_FILE) end
+		end)
+	elseif hasFs() then
+		pcall(writefile, LICENSE_FILE, "")
+	end
+end
+
+local function isKeyUsed(k)
+	local raw = readText(USED_FILE)
+	if not raw then return false end
+	for line in string.gmatch(raw, "[^\r\n]+") do
+		if line == k then return true end
+	end
+	return false
+end
+
+local function markKeyUsed(k)
+	if not hasFs() then return end
+	ensureDir()
+	local raw = readText(USED_FILE) or ""
+	if raw ~= "" and string.sub(raw, -1) ~= "\n" then raw = raw .. "\n" end
+	pcall(writefile, USED_FILE, raw .. k .. "\n")
+end
+
+local function validateLicense(rawKey, savedExpiry, fromSave)
+	local k = string.upper(string.gsub(tostring(rawKey or ""), "%s+", ""))
+	if k == "" then
+		return false, nil, "Enter license key"
+	end
+
+	local tier, payload, sig = string.match(k, "^VERON%-([DWML])%-([A-Z0-9]+)%-([A-Z0-9]+)$")
+	if not tier or #payload ~= 6 or #sig ~= 4 then
+		return false, nil, "Invalid license key"
+	end
+
+	if computeKeySig(tier, payload) ~= sig then
+		return false, nil, "Invalid license key"
+	end
+
+	local now = os.time()
+	if tier == "L" then
+		return true, {
+			key = k,
+			plan = "LIFETIME",
+			badge = "LIFETIME",
+			remainingText = "Unlimited",
+			expiresAt = nil
+		}, "Lifetime license active"
+	end
+
+	local t = TIERS[tier]
+	if not t then
+		return false, nil, "Invalid license key"
+	end
+
+	local exp
+	if fromSave then
+		if not savedExpiry then
+			return false, nil, "Saved license invalid"
+		end
+		exp = math.min(savedExpiry, now + t.seconds)
+		if exp <= now then
+			return false, nil, "License expired, enter new key"
+		end
+	else
+		if isKeyUsed(k) then
+			return false, nil, "Key already used"
+		end
+		exp = now + t.seconds
+	end
+
+	return true, {
+		key = k,
+		plan = t.plan,
+		badge = t.badge,
+		remainingText = formatRemaining(exp - now),
+		expiresAt = exp
+	}, t.msg
+end
+
+local function round(inst, px)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, px)
+	c.Parent = inst
+	return c
+end
+
+local function stroke(inst, col, thick)
+	local s = Instance.new("UIStroke")
+	s.Color = col
+	s.Thickness = thick or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = inst
+	return s
+end
+
+local function makeVMark(parent, size, x, y, z, keepOriginalTint)
+	local wrap = Instance.new("Frame")
+	wrap.Position = UDim2.fromOffset(x, y)
+	wrap.Size = UDim2.fromOffset(size, size)
+	wrap.BackgroundTransparency = 1
+	wrap.ZIndex = z or 8
+	wrap.Parent = parent
+
+	if logoAsset ~= "" then
+		local img = Instance.new("ImageLabel")
+		img.Size = UDim2.fromScale(1, 1)
+		img.BackgroundTransparency = 1
+		img.Image = logoAsset
+		img.ImageColor3 = keepOriginalTint and Color3.new(1, 1, 1) or pal.accentBright
+		img.ScaleType = Enum.ScaleType.Fit
+		img.ZIndex = (z or 8) + 1
+		img.Parent = wrap
+	else
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = "V"
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextSize = math.max(12, math.floor(size * 0.85))
+		lbl.TextColor3 = pal.accentBright
+		lbl.ZIndex = (z or 8) + 1
+		lbl.Parent = wrap
+	end
+	return wrap
+end
+
+local function dragify(win, handle)
+	local dragging = false
+	local dragInput = nil
+	local originPos = nil
+	local originWindowPos = nil
+
+	handle.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragInput = inp
+			originPos = inp.Position
+			originWindowPos = win.Position
+
+			inp.Changed:Connect(function()
+				if inp.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					dragInput = nil
+				end
+			end)
+		end
+	end)
+
+	UIS.InputChanged:Connect(function(inp)
+		if dragging and (inp == dragInput or inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+			local d = inp.Position - originPos
+			win.Position = UDim2.new(
+				originWindowPos.X.Scale,
+				originWindowPos.X.Offset + d.X,
+				originWindowPos.Y.Scale,
+				originWindowPos.Y.Offset + d.Y
+			)
+		end
+	end)
+end
+
+local function getHrp()
+	return plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHum()
+	return plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+end
+
+local function safeTp(cf)
+	local hrp = getHrp()
+	local hum = getHum()
+	if not hrp or not cf then return false end
+	local goal = cf + Vector3.new(0, 3.2, 0)
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.CFrame = goal
+	if hum then
+		pcall(function() hum:ChangeState(Enum.HumanoidStateType.Landed) end)
+	end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	return true
+end
+
+local function validTp(cf, shouldCancel)
+	local hrp = getHrp()
+	if not hrp or not cf then return false end
+	local startPos = hrp.Position
+	local endPos = cf.Position + Vector3.new(0, 3.2, 0)
+	local diff = endPos - startPos
+	local dist = diff.Magnitude
+	if dist <= 35 then
+		return safeTp(cf)
+	end
+
+	local cam = workspace.CurrentCamera
+	local prevCamType = cam and cam.CameraType
+	local prevCamSubject = cam and cam.CameraSubject
+	local prevCamCf = cam and cam.CFrame
+	if cam and prevCamCf then
+		pcall(function()
+			cam.CameraType = Enum.CameraType.Scriptable
+			cam.CFrame = prevCamCf
+		end)
+	end
+
+	local function restoreCam()
+		local c = workspace.CurrentCamera
+		if c then
+			pcall(function()
+				c.CameraType = prevCamType or Enum.CameraType.Custom
+				local h = getHum()
+				if h then
+					c.CameraSubject = h
+				elseif prevCamSubject then
+					c.CameraSubject = prevCamSubject
+				end
+			end)
+		end
+	end
+
+	local stepSize = 20
+	local steps = math.ceil(dist / stepSize)
+	for i = 1, steps do
+		if shouldCancel and shouldCancel() then
+			restoreCam()
+			return false
+		end
+		hrp = getHrp()
+		if not hrp then
+			restoreCam()
+			return false
+		end
+		local alpha = i / steps
+		local nextPos = startPos:Lerp(endPos, alpha)
+		nextPos = Vector3.new(nextPos.X, math.max(nextPos.Y, endPos.Y, 3.5), nextPos.Z)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(nextPos)
+		task.wait(0.10)
+	end
+
+	local ok = safeTp(cf)
+	restoreCam()
+	return ok
+end
+
+local function tpToPlayer(targetPlr)
+	local myHrp = getHrp()
+	if not myHrp or not targetPlr or targetPlr == plr or not targetPlr.Character then
+		return false
+	end
+	local oRoot = targetPlr.Character:FindFirstChild("HumanoidRootPart")
+	local oHum = targetPlr.Character:FindFirstChildOfClass("Humanoid")
+	if not oRoot or (oHum and oHum.Health <= 0) then
+		return false
+	end
+
+	local dest = oRoot.CFrame * CFrame.new(0, 1.5, 3)
+	myHrp.AssemblyLinearVelocity = Vector3.zero
+	myHrp.AssemblyAngularVelocity = Vector3.zero
+	myHrp.CFrame = dest
+	myHrp.AssemblyLinearVelocity = Vector3.zero
+	myHrp.AssemblyAngularVelocity = Vector3.zero
+	return true
+end
+
+local function bringSinglePlayer(targetPlr)
+	local myHrp = getHrp()
+	if not myHrp or not targetPlr or targetPlr == plr or not targetPlr.Character then
+		return false
+	end
+	local oRoot = targetPlr.Character:FindFirstChild("HumanoidRootPart")
+	local oHum = targetPlr.Character:FindFirstChildOfClass("Humanoid")
+	if not oRoot or (oHum and oHum.Health <= 0) then
+		return false
+	end
+
+	local dest = myHrp.CFrame * CFrame.new(0, 0, -BRING_GAP)
+	return pcall(function()
+		oRoot.AssemblyLinearVelocity = Vector3.zero
+		oRoot.AssemblyAngularVelocity = Vector3.zero
+		oRoot.CFrame = dest
+	end)
+end
+
+local function bringAllPlayers()
+	local total = 0
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= plr and bringSinglePlayer(other) then
+			total += 1
+		end
+	end
+	return total
+end
+
+local function findCFrame(inst)
+	if inst:IsA("BasePart") then return inst.CFrame end
+	if inst:IsA("Model") then
+		if inst.PrimaryPart then return inst.PrimaryPart.CFrame end
+		local part = inst:FindFirstChildWhichIsA("BasePart", true)
+		if part then return part.CFrame end
+	end
+	return nil
+end
+
+local function parseCpNum(name)
+	local s = string.lower(name)
+	local raw = string.match(s, "^cp%s*[_%-]?%s*(%d+)$")
+		or string.match(s, "^checkpoint%s*[_%-]?%s*(%d+)$")
+		or string.match(s, "^stage%s*[_%-]?%s*(%d+)$")
+		or string.match(s, "cp%s*[_%-]?%s*(%d+)")
+		or string.match(s, "checkpoint%s*[_%-]?%s*(%d+)")
+		or string.match(s, "stage%s*[_%-]?%s*(%d+)")
+		or string.match(s, "^(%d+)$")
+	local n = tonumber(raw)
+	if n and n >= 1 and n <= MAX_CP then return n end
+	return nil
+end
+
+local function getWorldCheckpoints()
+	local map = {}
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") or obj:IsA("Model") then
+			local num = parseCpNum(obj.Name)
+			if num and not map[num] then
+				local cf = findCFrame(obj)
+				if cf then map[num] = {num = num, cf = cf} end
+			end
+		end
+	end
+	local out = {}
+	for i = 1, MAX_CP do
+		if map[i] then table.insert(out, map[i]) end
+	end
+	return out
+end
+
+local function findSummitCFrame()
+	local keywords = {"summit", "puncak", "finish", "victory", "goal", "end"}
+	local bestNamedCf, bestNamedY = nil, -math.huge
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") or obj:IsA("Model") then
+			local low = string.lower(obj.Name)
+			for _, kw in ipairs(keywords) do
+				if string.find(low, kw, 1, true) then
+					local cf = findCFrame(obj)
+					if cf and cf.Position.Y > bestNamedY then
+						bestNamedY = cf.Position.Y
+						bestNamedCf = cf
+					end
+					break
+				end
+			end
+		end
+	end
+	if bestNamedCf then
+		return bestNamedCf, "Summit"
+	end
+
+	local cps = getWorldCheckpoints()
+	if #cps > 0 then
+		local topCp = cps[#cps]
+		return topCp.cf, "CP " .. topCp.num
+	end
+
+	local topPartCf, topY = nil, -math.huge
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") and obj.CanCollide and obj.Transparency < 1 and obj.Size.X >= 3 and obj.Size.Z >= 3 then
+			if obj.Position.Y > topY then
+				topY = obj.Position.Y
+				topPartCf = obj.CFrame
+			end
+		end
+	end
+	if topPartCf then
+		return topPartCf, "Titik Tertinggi"
+	end
+
+	return nil, nil
+end
+
+local function findSpawnCFrame()
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("SpawnLocation") then
+			return obj.CFrame
+		end
+	end
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") or obj:IsA("Model") then
+			local low = string.lower(obj.Name)
+			if string.find(low, "spawn", 1, true) or string.find(low, "start", 1, true) or string.find(low, "base", 1, true) then
+				local cf = findCFrame(obj)
+				if cf then return cf end
+			end
+		end
+	end
+	return nil
+end
+
+local function disableKillBricks()
+	local hazards = {"kill", "lava", "acid", "void", "trap", "spike", "damage", "dead", "die"}
+	local count = 0
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("BasePart") then
+			local low = string.lower(obj.Name)
+			local isHazard = false
+			for _, kw in ipairs(hazards) do
+				if string.find(low, kw, 1, true) then
+					isHazard = true
+					break
+				end
+			end
+			if isHazard then
+				pcall(function()
+					obj.CanTouch = false
+				end)
+				count += 1
+			end
+		end
+	end
+	return count
+end
+
+local function getCleanMapName()
+	local rawName = game.Name
+	pcall(function()
+		local info = MarketplaceService:GetProductInfo(game.PlaceId)
+		if info and type(info.Name) == "string" and info.Name ~= "" then
+			rawName = info.Name
+		end
+	end)
+	local clean = string.gsub(tostring(rawName), '[<>:"/\\|%?%*]', "_")
+	clean = string.gsub(string.gsub(clean, "%s+", "_"), "_+", "_")
+	clean = string.sub(clean, 1, 50)
+	if clean == "" or clean == "_" then
+		clean = "Map_" .. tostring(game.PlaceId)
+	end
+	return clean
+end
+
+local function dumpWorldFile()
+	if type(writefile) ~= "function" then
+		return false, "Executor tidak support writefile"
+	end
+
+	local mapName = getCleanMapName()
+	local rows = {
+		"Map Name : " .. mapName,
+		"PlaceId  : " .. tostring(game.PlaceId),
+		"JobId    : " .. tostring(game.JobId),
+		"Dumped At: " .. os.date("%Y-%m-%d %H:%M:%S"),
+		""
+	}
+
+	local hrp = getHrp()
+	if hrp then
+		local p = hrp.Position
+		table.insert(rows, string.format("Pos: CFrame.new(%.2f, %.2f, %.2f)", p.X, p.Y, p.Z))
+		table.insert(rows, "")
+	end
+
+	local n = 0
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if n >= 2500 then break end
+		if obj:IsA("BasePart") then
+			local p = obj.Position
+			table.insert(rows, string.format("[Part] %s | (%.2f, %.2f, %.2f)", obj:GetFullName(), p.X, p.Y, p.Z))
+			n += 1
+		elseif obj:IsA("Model") and obj.PrimaryPart then
+			local p = obj.PrimaryPart.Position
+			table.insert(rows, string.format("[Model] %s | (%.2f, %.2f, %.2f)", obj:GetFullName(), p.X, p.Y, p.Z))
+			n += 1
+		end
+	end
+
+	local content = table.concat(rows, "\n")
+	if type(makefolder) == "function" then
+		pcall(makefolder, WORKSPACE_DIR)
+	end
+	local path = WORKSPACE_DIR .. "/" .. mapName .. "_world_dump.txt"
+	if pcall(writefile, path, content) then
+		return true, path
+	end
+
+	return false, "Gagal tulis file"
+end
+
+local function serializeRun(frames)
+	local lines = {}
+	for _, f in ipairs(frames) do
+		local comps = {f.cf:GetComponents()}
+		local parts = {}
+		for i = 1, 12 do
+			parts[i] = string.format("%.3f", comps[i])
+		end
+		table.insert(lines, string.format("%.3f|%s|%.3f,%.3f,%.3f", f.dt, table.concat(parts, ","), f.move.X, f.move.Y, f.move.Z))
+	end
+	return table.concat(lines, "\n")
+end
+
+local function saveRunToFile(frames)
+	if type(writefile) ~= "function" or #frames == 0 then return end
+	local mapName = getCleanMapName()
+	local raw = serializeRun(frames)
+	if type(makefolder) == "function" then
+		pcall(makefolder, WORKSPACE_DIR)
+	end
+	pcall(writefile, WORKSPACE_DIR .. "/" .. mapName .. "_summit_run.txt", raw)
+end
+
+local function createStickmanEspManager()
+	local hasDrawing = (type(Drawing) == "table" and type(Drawing.new) == "function")
+	local drawingsByPlayer = {}
+	local tagsByPlayer = {}
+
+	local function ensureDrawingRig(pKey)
+		if not hasDrawing then return nil end
+		if drawingsByPlayer[pKey] then return drawingsByPlayer[pKey] end
+
+		local ok, rig = pcall(function()
+			local function mkLine()
+				local l = Drawing.new("Line")
+				l.Visible = false
+				l.Thickness = 2
+				l.Color = pal.accentBright
+				l.Transparency = 1
+				return l
+			end
+
+			local function mkCircle()
+				local c = Drawing.new("Circle")
+				c.Visible = false
+				c.Thickness = 2
+				c.NumSides = 14
+				c.Color = Color3.fromRGB(255, 115, 140)
+				c.Filled = false
+				return c
+			end
+
+			return {
+				head = mkCircle(),
+				spine = mkLine(),
+				lArm = mkLine(),
+				rArm = mkLine(),
+				lLeg = mkLine(),
+				rLeg = mkLine()
+			}
+		end)
+
+		if not ok or not rig then
+			hasDrawing = false
+			return nil
+		end
+
+		drawingsByPlayer[pKey] = rig
+		return rig
+	end
+
+	local function hideDrawingRig(rig)
+		if not rig then return end
+		pcall(function()
+			rig.head.Visible = false
+			rig.spine.Visible = false
+			rig.lArm.Visible = false
+			rig.rArm.Visible = false
+			rig.lLeg.Visible = false
+			rig.rLeg.Visible = false
+		end)
+	end
+
+	local function destroyDrawingRig(pKey)
+		local rig = drawingsByPlayer[pKey]
+		if not rig then return end
+		for _, obj in pairs(rig) do
+			pcall(function() obj:Remove() end)
+		end
+		drawingsByPlayer[pKey] = nil
+	end
+
+	local function clearTag(other)
+		local t = tagsByPlayer[other]
+		if t then
+			pcall(function() t:Destroy() end)
+			tagsByPlayer[other] = nil
+		end
+	end
+
+	local function ensureTag(other, char)
+		if tagsByPlayer[other] and tagsByPlayer[other].Parent == char then
+			return tagsByPlayer[other]
+		end
+		clearTag(other)
+		local head = char:FindFirstChild("Head")
+		if not head then return nil end
+
+		local bg = Instance.new("BillboardGui")
+		bg.Name = "VeronStickTag"
+		bg.Adornee = head
+		bg.Size = UDim2.fromOffset(130, 20)
+		bg.StudsOffset = Vector3.new(0, 2.2, 0)
+		bg.AlwaysOnTop = true
+		bg.Parent = char
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = other.DisplayName .. " (@" .. other.Name .. ")"
+		lbl.Font = Enum.Font.GothamBold
+		lbl.TextSize = 10.5
+		lbl.TextColor3 = Color3.fromRGB(255, 130, 150)
+		lbl.TextStrokeTransparency = 0.25
+		lbl.Parent = bg
+
+		tagsByPlayer[other] = bg
+		return bg
+	end
+
+	local function worldToScreen(pos)
+		local cam = workspace.CurrentCamera
+		if not cam then return Vector2.zero, false end
+		local v, onScreen = cam:WorldToViewportPoint(pos)
+		return Vector2.new(v.X, v.Y), (v.Z > 0 and onScreen)
+	end
+
+	local function update(enabled)
+		if not enabled then
+			for _, rig in pairs(drawingsByPlayer) do
+				hideDrawingRig(rig)
+			end
+			for other in pairs(tagsByPlayer) do
+				clearTag(other)
+			end
+			return
+		end
+
+		local activeKeys = {}
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other ~= plr then
+				local key = tostring(other.UserId)
+				activeKeys[key] = true
+				local char = other.Character
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+				if hrp and hum and hum.Health > 0 then
+					ensureTag(other, char)
+					if hasDrawing then
+						local rig = ensureDrawingRig(key)
+						if rig then
+							local cf = hrp.CFrame
+							local pHead, visH = worldToScreen((cf * CFrame.new(0, 2.3, 0)).Position)
+							local pNeck, visN = worldToScreen((cf * CFrame.new(0, 1.4, 0)).Position)
+							local pHip, visP = worldToScreen((cf * CFrame.new(0, -0.8, 0)).Position)
+							local pLH, visLH = worldToScreen((cf * CFrame.new(-1.1, 0.8, 0)).Position)
+							local pRH, visRH = worldToScreen((cf * CFrame.new(1.1, 0.8, 0)).Position)
+							local pLF, visLF = worldToScreen((cf * CFrame.new(-0.65, -2.7, 0)).Position)
+							local pRF, visRF = worldToScreen((cf * CFrame.new(0.65, -2.7, 0)).Position)
+
+							pcall(function()
+								rig.spine.From, rig.spine.To, rig.spine.Visible = pNeck, pHip, (visN and visP)
+								rig.lArm.From, rig.lArm.To, rig.lArm.Visible = pNeck, pLH, (visN and visLH)
+								rig.rArm.From, rig.rArm.To, rig.rArm.Visible = pNeck, pRH, (visN and visRH)
+								rig.lLeg.From, rig.lLeg.To, rig.lLeg.Visible = pHip, pLF, (visP and visLF)
+								rig.rLeg.From, rig.rLeg.To, rig.rLeg.Visible = pHip, pRF, (visP and visRF)
+
+								if visH and visN then
+									rig.head.Position = pHead
+									rig.head.Radius = math.clamp((pNeck - pHead).Magnitude * 0.55, 4, 24)
+									rig.head.Visible = true
+								else
+									rig.head.Visible = false
+								end
+							end)
+						end
+					end
+				else
+					clearTag(other)
+					hideDrawingRig(drawingsByPlayer[key])
+				end
+			end
+		end
+
+		for key in pairs(drawingsByPlayer) do
+			if not activeKeys[key] then
+				destroyDrawingRig(key)
+			end
+		end
+	end
+
+	local function cleanup()
+		update(false)
+		for key in pairs(drawingsByPlayer) do
+			destroyDrawingRig(key)
+		end
+	end
+
+	return {
+		update = update,
+		cleanup = cleanup
+	}
+end
+
+local function openHub(licenseInfo)
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "VeronMountSawitMain"
+	sg.ResetOnSpawn = false
+	sg.DisplayOrder = 9999
+	sg.Parent = uiParent
+
+	local floatBtn = Instance.new("TextButton")
+	floatBtn.Name = "VeronToggleFloat"
+	floatBtn.Position = UDim2.new(0, 14, 0.22, 0)
+	floatBtn.Size = UDim2.fromOffset(42, 42)
+	floatBtn.BackgroundColor3 = pal.backdrop
+	floatBtn.BorderSizePixel = 0
+	floatBtn.Text = ""
+	floatBtn.ZIndex = 30
+	floatBtn.Parent = sg
+	round(floatBtn, 99)
+	stroke(floatBtn, pal.accentBright, 1.5)
+	makeVMark(floatBtn, 26, 8, 8, 31, true)
+	dragify(floatBtn, floatBtn)
+
+	local win = Instance.new("Frame")
+	win.Size = UDim2.fromOffset(440, 325)
+	win.Position = UDim2.new(0.5, -220, 0.5, -162)
+	win.BackgroundColor3 = pal.backdrop
+	win.BorderSizePixel = 0
+	win.ZIndex = 4
+	win.Parent = sg
+	round(win, 10)
+	stroke(win, pal.border, 1.2)
+
+	floatBtn.MouseButton1Click:Connect(function()
+		win.Visible = not win.Visible
+	end)
+
+	local leftStrip = Instance.new("Frame")
+	leftStrip.Size = UDim2.new(0, 3, 1, 0)
+	leftStrip.BackgroundColor3 = pal.accentBright
+	leftStrip.BorderSizePixel = 0
+	leftStrip.ZIndex = 6
+	leftStrip.Parent = win
+	round(leftStrip, 2)
+
+	local topbar = Instance.new("Frame")
+	topbar.Position = UDim2.fromOffset(10, 4)
+	topbar.Size = UDim2.new(1, -20, 0, 34)
+	topbar.BackgroundTransparency = 1
+	topbar.ZIndex = 7
+	topbar.Parent = win
+	dragify(win, topbar)
+
+	makeVMark(topbar, 28, 0, 3, 8, true)
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Position = UDim2.fromOffset(34, 0)
+	titleLbl.Size = UDim2.fromOffset(175, 34)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Text = "Veron Hub • Mobile"
+	titleLbl.Font = Enum.Font.GothamBold
+	titleLbl.TextSize = 12.5
+	titleLbl.TextColor3 = pal.text
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.ZIndex = 8
+	titleLbl.Parent = topbar
+
+	local planBadge = Instance.new("TextLabel")
+	planBadge.Position = UDim2.fromOffset(195, 8)
+	planBadge.Size = UDim2.fromOffset(62, 18)
+	planBadge.BackgroundColor3 = pal.row
+	planBadge.BorderSizePixel = 0
+	planBadge.Text = licenseInfo and licenseInfo.badge or "V1"
+	planBadge.Font = Enum.Font.GothamBold
+	planBadge.TextSize = 9
+	planBadge.TextColor3 = pal.accentBright
+	planBadge.ZIndex = 8
+	planBadge.Parent = topbar
+	round(planBadge, 5)
+	stroke(planBadge, pal.border, 1)
+
+	local hideBtn = Instance.new("TextButton")
+	hideBtn.AnchorPoint = Vector2.new(1, 0.5)
+	hideBtn.Position = UDim2.new(1, -30, 0.5, 0)
+	hideBtn.Size = UDim2.fromOffset(24, 24)
+	hideBtn.BackgroundColor3 = pal.row
+	hideBtn.BorderSizePixel = 0
+	hideBtn.Text = "–"
+	hideBtn.Font = Enum.Font.GothamBold
+	hideBtn.TextSize = 14
+	hideBtn.TextColor3 = pal.text
+	hideBtn.ZIndex = 8
+	hideBtn.Parent = topbar
+	round(hideBtn, 6)
+	stroke(hideBtn, pal.border, 1)
+
+	hideBtn.MouseButton1Click:Connect(function()
+		win.Visible = false
+	end)
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+	closeBtn.Position = UDim2.new(1, 0, 0.5, 0)
+	closeBtn.Size = UDim2.fromOffset(24, 24)
+	closeBtn.BackgroundColor3 = pal.row
+	closeBtn.BorderSizePixel = 0
+	closeBtn.Text = "×"
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 14
+	closeBtn.TextColor3 = pal.muted
+	closeBtn.ZIndex = 8
+	closeBtn.Parent = topbar
+	round(closeBtn, 6)
+	stroke(closeBtn, pal.border, 1)
+
+	local divTop = Instance.new("Frame")
+	divTop.Position = UDim2.fromOffset(10, 40)
+	divTop.Size = UDim2.new(1, -20, 0, 1)
+	divTop.BackgroundColor3 = pal.border
+	divTop.BorderSizePixel = 0
+	divTop.ZIndex = 7
+	divTop.Parent = win
+
+	local sidebar = Instance.new("Frame")
+	sidebar.Position = UDim2.fromOffset(10, 47)
+	sidebar.Size = UDim2.fromOffset(108, 242)
+	sidebar.BackgroundColor3 = pal.panel
+	sidebar.BorderSizePixel = 0
+	sidebar.ZIndex = 6
+	sidebar.Parent = win
+	round(sidebar, 8)
+	stroke(sidebar, pal.border, 1)
+
+	local sideTitle = Instance.new("TextLabel")
+	sideTitle.Position = UDim2.fromOffset(10, 8)
+	sideTitle.Size = UDim2.new(1, -20, 0, 14)
+	sideTitle.BackgroundTransparency = 1
+	sideTitle.Text = "MODULES"
+	sideTitle.Font = Enum.Font.GothamBold
+	sideTitle.TextSize = 9.5
+	sideTitle.TextColor3 = pal.muted
+	sideTitle.TextXAlignment = Enum.TextXAlignment.Left
+	sideTitle.ZIndex = 7
+	sideTitle.Parent = sidebar
+
+	local navHolder = Instance.new("Frame")
+	navHolder.Position = UDim2.fromOffset(6, 26)
+	navHolder.Size = UDim2.new(1, -12, 1, -32)
+	navHolder.BackgroundTransparency = 1
+	navHolder.ZIndex = 7
+	navHolder.Parent = sidebar
+
+	local navLayout = Instance.new("UIListLayout")
+	navLayout.Padding = UDim.new(0, 5)
+	navLayout.Parent = navHolder
+
+	local contentPanel = Instance.new("Frame")
+	contentPanel.Position = UDim2.fromOffset(124, 47)
+	contentPanel.Size = UDim2.new(1, -134, 0, 242)
+	contentPanel.BackgroundColor3 = pal.panel
+	contentPanel.BorderSizePixel = 0
+	contentPanel.ZIndex = 6
+	contentPanel.Parent = win
+	round(contentPanel, 8)
+	stroke(contentPanel, pal.border, 1)
+
+	local statusBar = Instance.new("Frame")
+	statusBar.Position = UDim2.fromOffset(10, 294)
+	statusBar.Size = UDim2.new(1, -20, 0, 24)
+	statusBar.BackgroundColor3 = pal.panel
+	statusBar.BorderSizePixel = 0
+	statusBar.ZIndex = 6
+	statusBar.Parent = win
+	round(statusBar, 7)
+	stroke(statusBar, pal.border, 1)
+
+	local statusDot = Instance.new("Frame")
+	statusDot.AnchorPoint = Vector2.new(0, 0.5)
+	statusDot.Position = UDim2.fromOffset(8, 12)
+	statusDot.Size = UDim2.fromOffset(6, 6)
+	statusDot.BackgroundColor3 = pal.accentBright
+	statusDot.BorderSizePixel = 0
+	statusDot.ZIndex = 7
+	statusDot.Parent = statusBar
+	round(statusDot, 99)
+
+	local statusLbl = Instance.new("TextLabel")
+	statusLbl.Position = UDim2.fromOffset(19, 0)
+	statusLbl.Size = UDim2.new(1, -118, 1, 0)
+	statusLbl.BackgroundTransparency = 1
+	statusLbl.Text = "Ready • " .. (licenseInfo and licenseInfo.plan or "V1")
+	statusLbl.Font = Enum.Font.GothamMedium
+	statusLbl.TextSize = 10.5
+	statusLbl.TextColor3 = pal.muted
+	statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	statusLbl.ZIndex = 7
+	statusLbl.Parent = statusBar
+
+	local expLbl = Instance.new("TextLabel")
+	expLbl.AnchorPoint = Vector2.new(1, 0.5)
+	expLbl.Position = UDim2.new(1, -8, 0.5, 0)
+	expLbl.Size = UDim2.fromOffset(105, 18)
+	expLbl.BackgroundTransparency = 1
+	expLbl.Text = licenseInfo and ("Exp: " .. licenseInfo.remainingText) or "Mobile Ready"
+	expLbl.Font = Enum.Font.GothamMedium
+	expLbl.TextSize = 10
+	expLbl.TextColor3 = pal.muted
+	expLbl.TextXAlignment = Enum.TextXAlignment.Right
+	expLbl.ZIndex = 7
+	expLbl.Parent = statusBar
+
+	local flyControls = Instance.new("Frame")
+	flyControls.Name = "FlyTouchPad"
+	flyControls.Position = UDim2.new(1, -68, 0.5, -52)
+	flyControls.Size = UDim2.fromOffset(52, 104)
+	flyControls.BackgroundTransparency = 1
+	flyControls.Visible = false
+	flyControls.ZIndex = 25
+	flyControls.Parent = sg
+
+	local flyUpHolding = false
+	local flyDownHolding = false
+
+	local function makeFlyPadBtn(txt, yPos, onState)
+		local b = Instance.new("TextButton")
+		b.Position = UDim2.fromOffset(0, yPos)
+		b.Size = UDim2.fromOffset(48, 46)
+		b.BackgroundColor3 = pal.backdrop
+		b.BorderSizePixel = 0
+		b.Text = txt
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 11
+		b.TextColor3 = pal.text
+		b.ZIndex = 26
+		b.Parent = flyControls
+		round(b, 10)
+		stroke(b, pal.accentBright, 1.2)
+
+		b.InputBegan:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+				onState(true)
+			end
+		end)
+		b.InputEnded:Connect(function(inp)
+			if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+				onState(false)
+			end
+		end)
+		return b
+	end
+
+	makeFlyPadBtn("UP", 0, function(v) flyUpHolding = v end)
+	makeFlyPadBtn("DOWN", 54, function(v) flyDownHolding = v end)
+
+	local pages = {}
+	local navItems = {}
+
+	local function makeCategory(label, idx)
+		local navBtn = Instance.new("TextButton")
+		navBtn.Size = UDim2.new(1, 0, 0, 32)
+		navBtn.BackgroundColor3 = pal.row
+		navBtn.BorderSizePixel = 0
+		navBtn.Text = ""
+		navBtn.ZIndex = 8
+		navBtn.Parent = navHolder
+		round(navBtn, 7)
+		local st = stroke(navBtn, pal.border, 1)
+
+		local activeBar = Instance.new("Frame")
+		activeBar.Position = UDim2.fromOffset(4, 6)
+		activeBar.Size = UDim2.fromOffset(3, 20)
+		activeBar.BackgroundColor3 = pal.accentBright
+		activeBar.BorderSizePixel = 0
+		activeBar.Visible = false
+		activeBar.ZIndex = 9
+		activeBar.Parent = navBtn
+		round(activeBar, 2)
+
+		local txt = Instance.new("TextLabel")
+		txt.Position = UDim2.fromOffset(11, 0)
+		txt.Size = UDim2.new(1, -14, 1, 0)
+		txt.BackgroundTransparency = 1
+		txt.Text = label
+		txt.Font = Enum.Font.GothamBold
+		txt.TextSize = 10.5
+		txt.TextColor3 = pal.muted
+		txt.TextXAlignment = Enum.TextXAlignment.Left
+		txt.ZIndex = 9
+		txt.Parent = navBtn
+
+		local scroll = Instance.new("ScrollingFrame")
+		scroll.Name = "Page_" .. idx
+		scroll.Position = UDim2.fromOffset(6, 6)
+		scroll.Size = UDim2.new(1, -12, 1, -12)
+		scroll.BackgroundTransparency = 1
+		scroll.ScrollBarThickness = 3
+		scroll.ScrollBarImageColor3 = pal.accent
+		scroll.CanvasSize = UDim2.fromOffset(0, 0)
+		scroll.Visible = false
+		scroll.ZIndex = 7
+		scroll.Parent = contentPanel
+
+		local lay = Instance.new("UIListLayout")
+		lay.Padding = UDim.new(0, 5)
+		lay.Parent = scroll
+
+		lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+			scroll.CanvasSize = UDim2.fromOffset(0, lay.AbsoluteContentSize.Y + 6)
+		end)
+
+		pages[idx] = scroll
+		navItems[idx] = {
+			btn = navBtn,
+			stroke = st,
+			bar = activeBar,
+			txt = txt,
+			label = label
+		}
+		return scroll
+	end
+
+	local selfPage = makeCategory("Self", 1)
+	local trollPage = makeCategory("Troll", 2)
+	local worldPage = makeCategory("World", 3)
+	local slayPage = makeCategory("Slay", 4)
+	local mapPage = makeCategory("Map", 5)
+
+	local function selectCategory(idx)
+		for i, p in ipairs(pages) do
+			p.Visible = (i == idx)
+			local item = navItems[i]
+			local active = (i == idx)
+			item.bar.Visible = active
+			item.btn.BackgroundColor3 = active and pal.rowHover or pal.row
+			item.stroke.Color = active and pal.accent or pal.border
+			item.txt.TextColor3 = active and pal.text or pal.muted
+		end
+		statusLbl.Text = navItems[idx].label .. " Features"
+	end
+
+	for i, item in ipairs(navItems) do
+		item.btn.MouseButton1Click:Connect(function()
+			selectCategory(i)
+		end)
+	end
+
+	local pickerMode = "bring"
+	local lockedTarget = nil
+	local headSitTarget = nil
+	local spectateTarget = nil
+
+	local pickerWin = Instance.new("Frame")
+	pickerWin.Size = UDim2.fromOffset(230, 260)
+	pickerWin.Position = UDim2.new(0.5, -115, 0.5, -130)
+	pickerWin.BackgroundColor3 = pal.backdrop
+	pickerWin.BorderSizePixel = 0
+	pickerWin.Visible = false
+	pickerWin.ZIndex = 18
+	pickerWin.Parent = sg
+	round(pickerWin, 10)
+	stroke(pickerWin, pal.accent, 1.3)
+
+	local pickerTitle = Instance.new("TextLabel")
+	pickerTitle.Position = UDim2.fromOffset(10, 8)
+	pickerTitle.Size = UDim2.new(1, -40, 0, 22)
+	pickerTitle.BackgroundTransparency = 1
+	pickerTitle.Text = "Player List"
+	pickerTitle.Font = Enum.Font.GothamBold
+	pickerTitle.TextSize = 11.5
+	pickerTitle.TextColor3 = pal.text
+	pickerTitle.TextXAlignment = Enum.TextXAlignment.Left
+	pickerTitle.ZIndex = 19
+	pickerTitle.Parent = pickerWin
+	dragify(pickerWin, pickerTitle)
+
+	local pickerClose = Instance.new("TextButton")
+	pickerClose.AnchorPoint = Vector2.new(1, 0.5)
+	pickerClose.Position = UDim2.new(1, -8, 0, 19)
+	pickerClose.Size = UDim2.fromOffset(22, 22)
+	pickerClose.BackgroundColor3 = pal.row
+	pickerClose.BorderSizePixel = 0
+	pickerClose.Text = "×"
+	pickerClose.Font = Enum.Font.GothamBold
+	pickerClose.TextSize = 13
+	pickerClose.TextColor3 = pal.muted
+	pickerClose.ZIndex = 19
+	pickerClose.Parent = pickerWin
+	round(pickerClose, 6)
+	stroke(pickerClose, pal.border, 1)
+
+	local pickerActionBtn = Instance.new("TextButton")
+	pickerActionBtn.Position = UDim2.fromOffset(10, 36)
+	pickerActionBtn.Size = UDim2.new(1, -20, 0, 26)
+	pickerActionBtn.BackgroundColor3 = pal.accent
+	pickerActionBtn.BorderSizePixel = 0
+	pickerActionBtn.Text = "Action"
+	pickerActionBtn.Font = Enum.Font.GothamBold
+	pickerActionBtn.TextSize = 10.5
+	pickerActionBtn.TextColor3 = Color3.new(1, 1, 1)
+	pickerActionBtn.ZIndex = 19
+	pickerActionBtn.Parent = pickerWin
+	round(pickerActionBtn, 7)
+	stroke(pickerActionBtn, pal.accentBright, 1)
+
+	local plrScroll = Instance.new("ScrollingFrame")
+	plrScroll.Position = UDim2.fromOffset(10, 68)
+	plrScroll.Size = UDim2.new(1, -20, 1, -76)
+	plrScroll.BackgroundTransparency = 1
+	plrScroll.ScrollBarThickness = 3
+	plrScroll.ScrollBarImageColor3 = pal.accent
+	plrScroll.CanvasSize = UDim2.fromOffset(0, 0)
+	plrScroll.ZIndex = 19
+	plrScroll.Parent = pickerWin
+
+	local plrLayout = Instance.new("UIListLayout")
+	plrLayout.Padding = UDim.new(0, 4)
+	plrLayout.Parent = plrScroll
+
+	local function resetSpectate()
+		spectateTarget = nil
+		local cam = workspace.CurrentCamera
+		local hum = getHum()
+		if cam and hum then
+			cam.CameraSubject = hum
+		end
+	end
+
+	local function refreshPlayerList()
+		for _, child in ipairs(plrScroll:GetChildren()) do
+			if child:IsA("TextButton") or child:IsA("TextLabel") then
+				child:Destroy()
+			end
+		end
+
+		local online = {}
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other ~= plr then
+				table.insert(online, other)
+			end
+		end
+
+		local hasTop = (pickerMode == "bring" or pickerMode == "view" or pickerMode == "lock" or pickerMode == "head")
+		pickerActionBtn.Visible = hasTop
+		plrScroll.Position = UDim2.fromOffset(10, hasTop and 68 or 36)
+		plrScroll.Size = UDim2.new(1, -20, 1, hasTop and -76 or -44)
+
+		if pickerMode == "bring" then
+			pickerTitle.Text = "Bring Player (" .. #online .. ")"
+			pickerActionBtn.Text = "Bring All (" .. #online .. ")"
+		elseif pickerMode == "tp" then
+			pickerTitle.Text = "TP to Player (" .. #online .. ")"
+		elseif pickerMode == "view" then
+			pickerTitle.Text = "Spectate (" .. #online .. ")"
+			pickerActionBtn.Text = "Reset Camera"
+		elseif pickerMode == "lock" then
+			pickerTitle.Text = "Lock TP (" .. #online .. ")"
+			pickerActionBtn.Text = lockedTarget and ("Unlock (" .. lockedTarget.Name .. ")") or "Stop Lock"
+		elseif pickerMode == "head" then
+			pickerTitle.Text = "Sit on Head (" .. #online .. ")"
+			pickerActionBtn.Text = headSitTarget and ("Leave (" .. headSitTarget.Name .. ")") or "Stop Sit"
+		end
+
+		if #online == 0 then
+			local emptyLbl = Instance.new("TextLabel")
+			emptyLbl.Size = UDim2.new(1, 0, 0, 26)
+			emptyLbl.BackgroundTransparency = 1
+			emptyLbl.Text = "No other players in server"
+			emptyLbl.Font = Enum.Font.GothamMedium
+			emptyLbl.TextSize = 10.5
+			emptyLbl.TextColor3 = pal.muted
+			emptyLbl.ZIndex = 20
+			emptyLbl.Parent = plrScroll
+			plrScroll.CanvasSize = UDim2.fromOffset(0, 30)
+			return
+		end
+
+		for _, other in ipairs(online) do
+			local rowBtn = Instance.new("TextButton")
+			rowBtn.Size = UDim2.new(1, 0, 0, 28)
+			rowBtn.BackgroundColor3 = pal.row
+			rowBtn.BorderSizePixel = 0
+			rowBtn.Text = "  " .. other.DisplayName .. " (@" .. other.Name .. ")"
+			rowBtn.Font = Enum.Font.GothamMedium
+			rowBtn.TextSize = 10.5
+			rowBtn.TextColor3 = pal.text
+			rowBtn.TextXAlignment = Enum.TextXAlignment.Left
+			rowBtn.ZIndex = 20
+			rowBtn.Parent = plrScroll
+			round(rowBtn, 6)
+			stroke(rowBtn, pal.border, 1)
+
+			rowBtn.MouseButton1Click:Connect(function()
+				if pickerMode == "bring" then
+					local ok = bringSinglePlayer(other)
+					statusLbl.Text = ok and ("Brought " .. other.Name) or ("Failed: " .. other.Name)
+				elseif pickerMode == "tp" then
+					local ok = tpToPlayer(other)
+					statusLbl.Text = ok and ("TP -> " .. other.Name) or ("Failed TP -> " .. other.Name)
+				elseif pickerMode == "view" then
+					spectateTarget = other
+					statusLbl.Text = "Viewing " .. other.Name
+				elseif pickerMode == "lock" then
+					headSitTarget = nil
+					lockedTarget = other
+					refreshPlayerList()
+					statusLbl.Text = "Locked onto " .. other.Name
+				elseif pickerMode == "head" then
+					lockedTarget = nil
+					headSitTarget = other
+					refreshPlayerList()
+					statusLbl.Text = "Head sit: " .. other.Name
+				end
+			end)
+		end
+
+		plrScroll.CanvasSize = UDim2.fromOffset(0, #online * 32)
+	end
+
+	local function openPicker(mode)
+		if pickerWin.Visible and pickerMode == mode then
+			pickerWin.Visible = false
+			return
+		end
+		pickerMode = mode
+		refreshPlayerList()
+		pickerWin.Visible = true
+	end
+
+	pickerClose.MouseButton1Click:Connect(function()
+		pickerWin.Visible = false
+	end)
+
+	pickerActionBtn.MouseButton1Click:Connect(function()
+		if pickerMode == "bring" then
+			local count = bringAllPlayers()
+			statusLbl.Text = "Brought all (" .. count .. ")"
+		elseif pickerMode == "view" then
+			resetSpectate()
+			statusLbl.Text = "Camera reset"
+		elseif pickerMode == "lock" then
+			lockedTarget = nil
+			refreshPlayerList()
+			statusLbl.Text = "Lock TP cleared"
+		elseif pickerMode == "head" then
+			headSitTarget = nil
+			local hum = getHum()
+			if hum then hum.Sit = false end
+			refreshPlayerList()
+			statusLbl.Text = "Head sit cleared"
+		end
+	end)
+
+	local savedCps = {}
+	local recordedFrames = {}
+	local stickmanEsp = createStickmanEspManager()
+	local freezeCFrame = nil
+	local safetyPad = nil
+
+	local origLighting = {
+		Brightness = Lighting.Brightness,
+		ClockTime = Lighting.ClockTime,
+		FogEnd = Lighting.FogEnd,
+		GlobalShadows = Lighting.GlobalShadows,
+		Ambient = Lighting.Ambient
+	}
+
+	local act = {
+		playCp = false,
+		autoCp = false,
+		fastMove = false,
+		infJump = false,
+		noclip = false,
+		fly = false,
+		carry = false,
+		stickEsp = false,
+		spinOrbit = false,
+		flingNearby = false,
+		fakeLag = false,
+		selfSpin = false,
+		fullbright = false,
+		tapTp = false,
+		antiFall = false,
+		recording = false,
+		replayLoop = false,
+		autoBreak = false,
+		shellMagnet = false,
+		autoHatch = false,
+		autoSteal = false
+	}
+
+	local function makeItemCard(parentPage, labelText)
+		local card = Instance.new("Frame")
+		card.Size = UDim2.new(1, 0, 0, 32)
+		card.BackgroundColor3 = pal.row
+		card.BorderSizePixel = 0
+		card.ZIndex = 8
+		card.Parent = parentPage
+		round(card, 7)
+		local st = stroke(card, pal.border, 1)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Position = UDim2.fromOffset(10, 0)
+		lbl.Size = UDim2.new(1, -86, 1, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.Font = Enum.Font.GothamMedium
+		lbl.TextSize = 11
+		lbl.TextColor3 = pal.text
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.ZIndex = 9
+		lbl.Parent = card
+		return card, st, lbl
+	end
+
+	local function addAction(parentPage, labelText, btnText, cb)
+		local card, _, lbl = makeItemCard(parentPage, labelText)
+		local b = Instance.new("TextButton")
+		b.AnchorPoint = Vector2.new(1, 0.5)
+		b.Position = UDim2.new(1, -6, 0.5, 0)
+		b.Size = UDim2.fromOffset(66, 22)
+		b.BackgroundColor3 = pal.accent
+		b.BorderSizePixel = 0
+		b.Text = btnText
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 10.5
+		b.TextColor3 = Color3.new(1, 1, 1)
+		b.ZIndex = 9
+		b.Parent = card
+		round(b, 6)
+		stroke(b, pal.accentBright, 1)
+		b.MouseButton1Click:Connect(cb)
+		return lbl
+	end
+
+	local function addToggle(parentPage, labelText, key, cb)
+		local card, cStroke = makeItemCard(parentPage, labelText)
+		local sw = Instance.new("TextButton")
+		sw.AnchorPoint = Vector2.new(1, 0.5)
+		sw.Position = UDim2.new(1, -6, 0.5, 0)
+		sw.Size = UDim2.fromOffset(48, 20)
+		sw.BackgroundColor3 = pal.offSw
+		sw.BorderSizePixel = 0
+		sw.Text = ""
+		sw.ZIndex = 9
+		sw.Parent = card
+		round(sw, 99)
+		local swStroke = stroke(sw, pal.border, 1)
+
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0, 0.5)
+		knob.Position = UDim2.fromOffset(3, 10)
+		knob.Size = UDim2.fromOffset(14, 14)
+		knob.BackgroundColor3 = pal.muted
+		knob.BorderSizePixel = 0
+		knob.ZIndex = 10
+		knob.Parent = sw
+		round(knob, 99)
+
+		local tag = Instance.new("TextLabel")
+		tag.Position = UDim2.fromOffset(19, 0)
+		tag.Size = UDim2.new(1, -21, 1, 0)
+		tag.BackgroundTransparency = 1
+		tag.Text = "OFF"
+		tag.Font = Enum.Font.GothamBold
+		tag.TextSize = 9
+		tag.TextColor3 = pal.muted
+		tag.ZIndex = 10
+		tag.Parent = sw
+
+		local function setVisual(on)
+			if on then
+				sw.BackgroundColor3 = pal.accent
+				swStroke.Color = pal.accentBright
+				cStroke.Color = pal.accent
+				knob.Position = UDim2.new(1, -17, 0.5, 0)
+				knob.BackgroundColor3 = Color3.new(1, 1, 1)
+				tag.Position = UDim2.fromOffset(4, 0)
+				tag.Text = "ON"
+				tag.TextColor3 = Color3.new(1, 1, 1)
+			else
+				sw.BackgroundColor3 = pal.offSw
+				swStroke.Color = pal.border
+				cStroke.Color = pal.border
+				knob.Position = UDim2.fromOffset(3, 10)
+				knob.BackgroundColor3 = pal.muted
+				tag.Position = UDim2.fromOffset(19, 0)
+				tag.Text = "OFF"
+				tag.TextColor3 = pal.muted
+			end
+		end
+
+		sw.MouseButton1Click:Connect(function()
+			act[key] = not act[key]
+			setVisual(act[key])
+			if cb then cb(act[key], setVisual) end
+		end)
+
+		setVisual(act[key] == true)
+		return setVisual
+	end
+
+	-- menu self
+	addToggle(selfPage, "Speed & Jump Boost", "fastMove", function(on)
+		local hum = getHum()
+		if hum then
+			hum.WalkSpeed = on and WALK_FAST or 16
+			pcall(function()
+				hum.UseJumpPower = true
+				hum.JumpPower = on and JUMP_FAST or 50
+			end)
+		end
+		statusLbl.Text = on and "Speed boost ON" or "Speed boost OFF"
+	end)
+
+	addToggle(selfPage, "Infinite Jump", "infJump")
+	addToggle(selfPage, "Noclip", "noclip")
+
+	addToggle(selfPage, "Fly Mode (UP/DOWN)", "fly", function(on)
+		flyControls.Visible = on
+		flyUpHolding = false
+		flyDownHolding = false
+		local hum = getHum()
+		if hum then pcall(function() hum.PlatformStand = on end) end
+		if not on then
+			local hrp = getHrp()
+			if hrp then hrp.AssemblyLinearVelocity = Vector3.zero end
+		end
+		statusLbl.Text = on and "Fly ON (Use UP/DOWN)" or "Fly OFF"
+	end)
+
+	addToggle(selfPage, "Record Gameplay", "recording", function(on)
+		if on then
+			act.replayLoop = false
+			table.clear(recordedFrames)
+			statusLbl.Text = "Recording route..."
+			task.spawn(function()
+				local lastTick = os.clock()
+				while act.recording do
+					local now = os.clock()
+					local elapsed = math.clamp(now - lastTick, 0.02, 0.25)
+					lastTick = now
+					local hrp = getHrp()
+					local hum = getHum()
+					if hrp then
+						table.insert(recordedFrames, {
+							dt = elapsed,
+							cf = hrp.CFrame,
+							move = hum and hum.MoveDirection or Vector3.zero
+						})
+						if #recordedFrames % 10 == 0 then
+							statusLbl.Text = "Rec (" .. #recordedFrames .. " frames)"
+						end
+					end
+					task.wait(RECORD_INTERVAL)
+				end
+			end)
+		else
+			saveRunToFile(recordedFrames)
+			statusLbl.Text = "Saved (" .. #recordedFrames .. " frames)"
+		end
+	end)
+
+	addToggle(selfPage, "Replay Loop Summit", "replayLoop", function(on, setVisual)
+		if not on then
+			statusLbl.Text = "Replay stopped"
+			return
+		end
+		if act.recording then
+			act.recording = false
+		end
+		if #recordedFrames < 2 then
+			act.replayLoop = false
+			setVisual(false)
+			statusLbl.Text = "No recorded frames"
+			return
+		end
+
+		local loopCount = 0
+		task.spawn(function()
+			while act.replayLoop do
+				loopCount += 1
+				local hrp = getHrp()
+				if hrp then
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
+					hrp.CFrame = recordedFrames[1].cf
+				end
+
+				for idx = 1, #recordedFrames do
+					if not act.replayLoop then break end
+					local frame = recordedFrames[idx]
+					hrp = getHrp()
+					local hum = getHum()
+					if hrp then
+						if hum and frame.move.Magnitude > 0.05 then
+							hum:Move(frame.move, false)
+						elseif hum then
+							hum:Move(Vector3.zero, false)
+						end
+						hrp.AssemblyLinearVelocity = Vector3.zero
+						hrp.AssemblyAngularVelocity = Vector3.zero
+						hrp.CFrame = frame.cf
+					end
+					if idx % 15 == 0 then
+						statusLbl.Text = "Loop #" .. loopCount .. " • " .. idx .. "/" .. #recordedFrames
+					end
+					task.wait(frame.dt)
+				end
+			end
+			local hum = getHum()
+			if hum then hum:Move(Vector3.zero, false) end
+			statusLbl.Text = "Replay done (" .. loopCount .. "x)"
+		end)
+	end)
+
+	-- menu troll
+	addToggle(trollPage, "ESP Stickman Players", "stickEsp", function(on)
+		stickmanEsp.update(on)
+		statusLbl.Text = on and "ESP Stickman ON" or "ESP Stickman OFF"
+	end)
+
+	addAction(trollPage, "TP to Player", "Select", function()
+		openPicker("tp")
+	end)
+
+	addAction(trollPage, "Bring Player / All", "Select", function()
+		openPicker("bring")
+	end)
+
+	addAction(trollPage, "Spectate Player", "Select", function()
+		openPicker("view")
+	end)
+
+	addAction(trollPage, "Lock TP Target", "Select", function()
+		openPicker("lock")
+	end)
+
+	addAction(trollPage, "Sit on Player Head", "Select", function()
+		openPicker("head")
+	end)
+
+	addToggle(trollPage, "Auto Carry Nearby", "carry", function(on)
+		statusLbl.Text = on and ("Auto Carry ON (" .. CARRY_DIST .. " stud)") or "Auto Carry OFF"
+	end)
+
+	addToggle(trollPage, "Spin Orbit Troll", "spinOrbit", function(on)
+		statusLbl.Text = on and "Spin Orbit ON" or "Spin Orbit OFF"
+	end)
+
+	addToggle(trollPage, "Fling Boost Nearby", "flingNearby", function(on)
+		statusLbl.Text = on and "Fling Boost ON" or "Fling Boost OFF"
+	end)
+
+	addToggle(trollPage, "Fake Lag / Freeze", "fakeLag", function(on)
+		local hrp = getHrp()
+		freezeCFrame = on and hrp and hrp.CFrame or nil
+		statusLbl.Text = on and "Fake Lag ON" or "Fake Lag OFF"
+	end)
+
+	addToggle(trollPage, "Spin Character", "selfSpin", function(on)
+		statusLbl.Text = on and "Spin ON" or "Spin OFF"
+	end)
+
+	-- menu world
+	addAction(worldPage, "Instant Summit TP", "Summit", function()
+		local cf, label = findSummitCFrame()
+		if cf and safeTp(cf) then
+			statusLbl.Text = "TP -> " .. tostring(label)
+		else
+			statusLbl.Text = "Summit not found"
+		end
+	end)
+
+	addAction(worldPage, "TP Spawn / Base", "Base", function()
+		local cf = findSpawnCFrame()
+		if cf and safeTp(cf) then
+			statusLbl.Text = "TP -> Spawn"
+		else
+			statusLbl.Text = "Spawn not found"
+		end
+	end)
+
+	local cpLbl = addAction(worldPage, "Add Checkpoint (0)", "+ Add", function()
+		local hrp = getHrp()
+		if hrp then
+			table.insert(savedCps, hrp.CFrame)
+			cpLbl.Text = "Add Checkpoint (" .. #savedCps .. ")"
+			statusLbl.Text = "Saved CP #" .. #savedCps
+		end
+	end)
+
+	addToggle(worldPage, "Play Checkpoint (Safe)", "playCp", function(on, setVisual)
+		if not on then
+			statusLbl.Text = "Play CP stopped"
+			return
+		end
+		if #savedCps == 0 then
+			act.playCp = false
+			setVisual(false)
+			statusLbl.Text = "No saved checkpoints"
+			return
+		end
+		task.spawn(function()
+			for i, cf in ipairs(savedCps) do
+				if not act.playCp then break end
+				safeTp(cf)
+				statusLbl.Text = "Play CP " .. i .. "/" .. #savedCps
+				task.wait(CP_DELAY + math.random(1, 4) * 0.1)
+			end
+			act.playCp = false
+			setVisual(false)
+			statusLbl.Text = "Play CP done"
+		end)
+	end)
+
+	addAction(worldPage, "Clear Checkpoints", "Clear", function()
+		act.playCp = false
+		table.clear(savedCps)
+		cpLbl.Text = "Add Checkpoint (0)"
+		statusLbl.Text = "Checkpoints cleared"
+	end)
+
+	addToggle(worldPage, "Auto TP CP 1-40 (Safe)", "autoCp", function(on, setVisual)
+		if not on then
+			statusLbl.Text = "Auto TP stopped"
+			return
+		end
+		task.spawn(function()
+			while act.autoCp do
+				local cps = getWorldCheckpoints()
+				if #cps > 0 then
+					for i, cp in ipairs(cps) do
+						if not act.autoCp then break end
+						safeTp(cp.cf)
+						statusLbl.Text = "CP " .. cp.num .. " (" .. i .. "/" .. #cps .. ")"
+						task.wait(CP_DELAY + math.random(1, 5) * 0.1)
+					end
+					act.autoCp = false
+					setVisual(false)
+					statusLbl.Text = "Reached CP " .. cps[#cps].num
+					break
+				else
+					statusLbl.Text = "No CP 1-40 found"
+					task.wait(2)
+				end
+			end
+		end)
+	end)
+
+	addToggle(worldPage, "Fullbright & No Fog", "fullbright", function(on)
+		if on then
+			Lighting.Brightness = 2.5
+			Lighting.ClockTime = 14
+			Lighting.FogEnd = 100000
+			Lighting.GlobalShadows = false
+			Lighting.Ambient = Color3.fromRGB(185, 185, 185)
+			statusLbl.Text = "Fullbright ON"
+		else
+			Lighting.Brightness = origLighting.Brightness
+			Lighting.ClockTime = origLighting.ClockTime
+			Lighting.FogEnd = origLighting.FogEnd
+			Lighting.GlobalShadows = origLighting.GlobalShadows
+			Lighting.Ambient = origLighting.Ambient
+			statusLbl.Text = "Fullbright OFF"
+		end
+	end)
+
+	addToggle(worldPage, "Tap TP (Touch Screen)", "tapTp", function(on)
+		statusLbl.Text = on and "Tap ground to TP" or "Tap TP OFF"
+	end)
+
+	addToggle(worldPage, "Anti Fall Floor", "antiFall", function(on)
+		if on then
+			if not safetyPad or not safetyPad.Parent then
+				safetyPad = Instance.new("Part")
+				safetyPad.Name = "VeronSafetyPad"
+				safetyPad.Size = Vector3.new(18, 1, 18)
+				safetyPad.Anchored = true
+				safetyPad.CanCollide = true
+				safetyPad.Transparency = 0.65
+				safetyPad.Color = pal.accentBright
+				safetyPad.Material = Enum.Material.Neon
+				safetyPad.Parent = workspace
+			end
+			statusLbl.Text = "Anti Fall Floor ON"
+		else
+			if safetyPad then
+				safetyPad:Destroy()
+				safetyPad = nil
+			end
+			statusLbl.Text = "Anti Fall Floor OFF"
+		end
+	end)
+
+	addAction(worldPage, "Disable KillBricks", "Clean", function()
+		local n = disableKillBricks()
+		statusLbl.Text = "Disabled " .. n .. " hazards"
+	end)
+
+	addAction(worldPage, "Dump World", "Dump", function()
+		statusLbl.Text = "Dumping world..."
+		local ok, info = dumpWorldFile()
+		statusLbl.Text = ok and ("Saved: " .. info) or ("Failed: " .. info)
+	end)
+
+	-- menu slay
+	local ZONES = {"Meadow", "Sahara", "Frost", "Clouds", "Lake", "Coral", "Volcanic", "CherryBlossom", "Space", "Shroom", "Paradise", "Rift", "Prismatic"}
+	local zoneSetters = {}
+	local SHELL_RANGE = 40
+
+	local function getEggsFolder()
+		local gw = workspace:FindFirstChild("GameWorld")
+		local gg = gw and gw:FindFirstChild("GuardianGrove")
+		return gg and gg:FindFirstChild("Eggs")
+	end
+
+	local function eggAlive(e)
+		if e:GetAttribute("EggType") == nil then return false end
+		if (tonumber(e:GetAttribute("HP")) or 0) <= 0 then return false end
+		return e:GetAttribute("State") ~= "Empty"
+	end
+
+	local function zoneAllowed(e)
+		local z = e:GetAttribute("ZoneId")
+		return z ~= nil and act["zone_" .. tostring(z)] == true
+	end
+
+	local function findNearestEgg(hrp)
+		local folder = getEggsFolder()
+		if not folder then return nil end
+		local best, bestD = nil, math.huge
+		for _, e in ipairs(folder:GetChildren()) do
+			if e:IsA("Model") and eggAlive(e) and zoneAllowed(e) then
+				local ok, cf = pcall(e.GetPivot, e)
+				if ok then
+					local d = (cf.Position - hrp.Position).Magnitude
+					if d < bestD then
+						bestD = d
+						best = e
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	local function getWeapon()
+		local ch = plr.Character
+		if ch then
+			local t = ch:FindFirstChildOfClass("Tool")
+			if t then return t end
+		end
+		local bp = plr:FindFirstChild("Backpack")
+		return bp and bp:FindFirstChildOfClass("Tool")
+	end
+
+	local stealBusy = false
+	local stealMethod = "TP" -- "TP" or "Speed"
+	local stealFilterText = ""
+
+	local function autoRespawn(reason)
+		statusLbl.Text = reason or "Loop detected -> Respawning..."
+		local respawned = false
+		local conn
+		conn = plr.CharacterAdded:Connect(function()
+			respawned = true
+		end)
+		local hum = getHum()
+		if hum and hum.Health > 0 then
+			pcall(function() hum.Health = 0 end)
+		end
+		local t0 = os.clock()
+		while not respawned and (os.clock() - t0) < 4 do
+			task.wait(0.1)
+		end
+		if conn and conn.Connected then conn:Disconnect() end
+		local ch = plr.Character
+		if ch then
+			ch:WaitForChild("HumanoidRootPart", 5)
+		end
+		task.wait(0.6)
+	end
+
+	local function getZoneFloorCFrame(zoneId)
+		if not zoneId then return nil end
+		local gw = workspace:FindFirstChild("GameWorld")
+		local zones = gw and gw:FindFirstChild("Zones")
+		local zModel = zones and zones:FindFirstChild(tostring(zoneId))
+		local floor = zModel and zModel:FindFirstChild("Floor")
+		if floor then return findCFrame(floor) end
+		return nil
+	end
+
+	local function breakLoop()
+		local lastEgg = nil
+		local sameEggHits = 0
+		while act.autoBreak do
+			if stealBusy then
+				task.wait(0.2)
+			else
+				local hrp = getHrp()
+				local hum = getHum()
+				if not hrp or not hum or hum.Health <= 0 then
+					task.wait(0.6)
+				else
+					local egg = findNearestEgg(hrp)
+					if not egg then
+						lastEgg = nil
+						sameEggHits = 0
+						statusLbl.Text = "Auto Break: no egg in chosen areas"
+						task.wait(1.2)
+					else
+						if egg == lastEgg then
+							sameEggHits += 1
+						else
+							lastEgg = egg
+							sameEggHits = 1
+						end
+
+						if sameEggHits >= 3 then
+							sameEggHits = 0
+							lastEgg = nil
+							autoRespawn("Egg loop detected -> Auto Respawn")
+						else
+							local radius = tonumber(egg:GetAttribute("HitRadius")) or 4
+							local okP, cf = pcall(egg.GetPivot, egg)
+							local arrived = false
+							if okP then
+								local stopFn = function() return not act.autoBreak or stealBusy end
+								if (cf.Position - hrp.Position).Magnitude > math.max(radius + 8, 12) then
+									statusLbl.Text = "Going to " .. tostring(egg:GetAttribute("ZoneId")) .. "..."
+									local zCf = getZoneFloorCFrame(egg:GetAttribute("ZoneId"))
+									if zCf and (zCf.Position - hrp.Position).Magnitude > 140 then
+										validTp(zCf, stopFn)
+									end
+									validTp(cf * CFrame.new(0, 0, radius), stopFn)
+									task.wait(0.2)
+								end
+								hrp = getHrp()
+								if hrp and (cf.Position - hrp.Position).Magnitude <= math.max(radius + 20, 28) then
+									arrived = true
+								end
+							end
+
+							if not arrived then
+								task.wait(0.35)
+							else
+								statusLbl.Text = "Break " .. egg.Name .. " (" .. tostring(egg:GetAttribute("ZoneId")) .. ")"
+								local lastHp = tonumber(egg:GetAttribute("HP")) or 0
+								local lastHpTime = os.clock()
+
+								-- Sudah masuk area & di egg: berhenti teleport dan fokus break egg
+								while act.autoBreak and not stealBusy and egg.Parent and eggAlive(egg) do
+									hrp = getHrp()
+									hum = getHum()
+									if not hrp or not hum or hum.Health <= 0 then break end
+
+								local curHp = tonumber(egg:GetAttribute("HP")) or 0
+								if curHp < lastHp then
+									lastHp = curHp
+									lastHpTime = os.clock()
+								elseif (os.clock() - lastHpTime) >= 7 then
+									-- HP tidak berkurang (nyangkut/looping) -> Auto Respawn
+									sameEggHits = 0
+									lastEgg = nil
+									autoRespawn("Stuck at egg -> Auto Respawn")
+									break
+								end
+
+								local tool = getWeapon()
+								if tool then
+									if tool.Parent ~= plr.Character then
+										pcall(function() hum:EquipTool(tool) end)
+									end
+									pcall(function() tool:Activate() end)
+								end
+								task.wait(0.18)
+							end
+
+								if not eggAlive(egg) or not egg.Parent then
+									sameEggHits = 0
+									lastEgg = nil
+								end
+
+								if not stealBusy then
+									task.wait(0.4 + math.random() * 0.3)
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		statusLbl.Text = "Auto Break stopped"
+	end
+
+	local function shellLoop()
+		while act.shellMagnet do
+			local hrp = getHrp()
+			local folder = getEggsFolder()
+			if hrp and folder and type(fireproximityprompt) == "function" then
+				local picked = 0
+				for _, e in ipairs(folder:GetChildren()) do
+					if e:IsA("Model") and zoneAllowed(e) then
+						local shell = e:FindFirstChild("Shell")
+						local pp = shell and shell:FindFirstChildOfClass("ProximityPrompt")
+						if pp and pp.Enabled and shell:IsA("BasePart") and (shell.Position - hrp.Position).Magnitude <= SHELL_RANGE then
+							pcall(function() pp.MaxActivationDistance = SHELL_RANGE + 10 end)
+							pcall(fireproximityprompt, pp)
+							picked += 1
+							if picked >= 6 then break end
+						end
+					end
+				end
+				local drops = workspace:FindFirstChild("ShellDrops")
+				if drops and picked < 6 then
+					for _, d in ipairs(drops:GetDescendants()) do
+						if d:IsA("ProximityPrompt") and d.Enabled then
+							local cf = d.Parent and findCFrame(d.Parent)
+							if cf and (cf.Position - hrp.Position).Magnitude <= SHELL_RANGE then
+								pcall(function() d.MaxActivationDistance = SHELL_RANGE + 10 end)
+								pcall(fireproximityprompt, d)
+								picked += 1
+								if picked >= 6 then break end
+							end
+						end
+					end
+				end
+			end
+			task.wait(0.5)
+		end
+	end
+
+	addToggle(slayPage, "Auto Break Egg", "autoBreak", function(on)
+		if on then
+			task.spawn(breakLoop)
+			statusLbl.Text = "Auto Break ON"
+		else
+			statusLbl.Text = "Auto Break OFF"
+		end
+	end)
+
+	local function getSafeZoneCFrame()
+		local gw = workspace:FindFirstChild("GameWorld")
+		local hub = gw and gw:FindFirstChild("Hub")
+		local floor = hub and hub:FindFirstChild("Floor")
+		if floor and floor:IsA("BasePart") then
+			return CFrame.new(floor.Position.X, floor.Position.Y + 3.5, floor.Position.Z)
+		end
+		local sz = hub and hub:FindFirstChild("SafeZone")
+		if sz and sz:IsA("BasePart") then
+			return CFrame.new(sz.Position.X, 3.5, sz.Position.Z)
+		end
+		return CFrame.new(0, 3.5, 87.6)
+	end
+
+	local function matchesStealFilter(targetModel, prompt)
+		if targetModel then
+			local z = targetModel:GetAttribute("ZoneId")
+			if z ~= nil and act["zone_" .. tostring(z)] ~= true then
+				return false
+			end
+		end
+		local raw = string.lower(string.gsub(stealFilterText or "", "^%s*(.-)%s*$", "%1"))
+		if raw == "" then
+			return true
+		end
+		local hay = {}
+		if targetModel then
+			table.insert(hay, string.lower(targetModel.Name))
+			for _, attr in ipairs({"PetName", "PetId", "Rarity", "Tier", "Mutation", "ZoneId", "EggType"}) do
+				local v = targetModel:GetAttribute(attr)
+				if v ~= nil then table.insert(hay, string.lower(tostring(v))) end
+			end
+		end
+		if prompt then
+			table.insert(hay, string.lower(prompt.Name))
+			table.insert(hay, string.lower(prompt.ObjectText or ""))
+			table.insert(hay, string.lower(prompt.ActionText or ""))
+		end
+		local joined = table.concat(hay, " ")
+		for token in string.gmatch(raw, "[^,]+") do
+			local kw = string.gsub(token, "^%s*(.-)%s*$", "%1")
+			if kw ~= "" and string.find(joined, kw, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function isStealPrompt(pp)
+		if not pp:IsA("ProximityPrompt") or not pp.Enabled then return false end
+		local pName = pp.Parent and string.lower(pp.Parent.Name) or ""
+		if pName == "shell" then return false end
+		local n = string.lower(pp.Name)
+		local actTxt = string.lower(pp.ActionText or "")
+		if n == "hatch" or n == "skip" or n == "growall" or n == "feed" then return false end
+		local combined = n .. " " .. actTxt .. " " .. string.lower(pp.ObjectText or "")
+		if string.find(combined, "steal", 1, true)
+			or string.find(combined, "grab", 1, true)
+			or string.find(combined, "take", 1, true)
+			or string.find(combined, "pick", 1, true)
+			or string.find(combined, "collect", 1, true) then
+			return true
+		end
+		return false
+	end
+
+	local function findStealTarget(hrp)
+		local gw = workspace:FindFirstChild("GameWorld")
+		if not gw then return nil, nil, nil end
+		local bestPrompt, bestModel, bestCf, bestD = nil, nil, nil, math.huge
+
+		local function checkContainer(container, allowAnyPenPrompt)
+			if not container then return end
+			for _, pp in ipairs(container:GetDescendants()) do
+				if pp:IsA("ProximityPrompt") and pp.Enabled then
+					local okPrompt = isStealPrompt(pp)
+					if not okPrompt and allowAnyPenPrompt then
+						local n = string.lower(pp.Name)
+						if n ~= "hatch" and n ~= "skip" and n ~= "growall" and n ~= "feed" and n ~= "penprompt" and n ~= "upgradeprompt" then
+							okPrompt = true
+						end
+					end
+					if okPrompt then
+						local model = pp:FindFirstAncestorOfClass("Model")
+						if matchesStealFilter(model, pp) then
+							local cf = (pp.Parent and findCFrame(pp.Parent)) or (model and findCFrame(model))
+							if cf then
+								local d = (cf.Position - hrp.Position).Magnitude
+								if d < bestD then
+									bestD = d
+									bestPrompt = pp
+									bestModel = model
+									bestCf = cf
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		local gg = gw:FindFirstChild("GuardianGrove")
+		checkContainer(gg, false)
+
+		local plots = gw:FindFirstChild("Plots")
+		if plots then
+			local myIdx = plr:GetAttribute("PlotIndex")
+			local myPlotName = myIdx ~= nil and ("Plot" .. tostring(myIdx)) or ""
+			for _, plot in ipairs(plots:GetChildren()) do
+				if plot.Name ~= myPlotName then
+					checkContainer(plot:FindFirstChild("PenPets"), true)
+				end
+			end
+		end
+
+		return bestPrompt, bestModel, bestCf
+	end
+
+	local function deliverToSafeZone()
+		local safeCf = getSafeZoneCFrame()
+		local safePos = safeCf.Position
+		if stealMethod == "TP" then
+			validTp(safeCf, function() return not act.autoSteal end)
+			task.wait(0.65)
+			return true
+		end
+
+		local hum = getHum()
+		local hrp = getHrp()
+		if not hum or not hrp then return false end
+		local prevSpeed = hum.WalkSpeed
+		local t0 = os.clock()
+		while act.autoSteal and (os.clock() - t0) < 12 do
+			hum = getHum()
+			hrp = getHrp()
+			if not hum or not hrp or hum.Health <= 0 then break end
+			local dist = (Vector3.new(safePos.X, hrp.Position.Y, safePos.Z) - hrp.Position).Magnitude
+			if dist <= 8 then break end
+			hum.WalkSpeed = 150
+			pcall(function() hum:MoveTo(safePos) end)
+			task.wait(0.1)
+		end
+		if hum then
+			hum.WalkSpeed = act.fastMove and WALK_FAST or prevSpeed
+		end
+		task.wait(0.65)
+		return true
+	end
+
+	local function stealLoop()
+		local lastPrompt = nil
+		local samePromptCount = 0
+		while act.autoSteal do
+			local hrp = getHrp()
+			local hum = getHum()
+			if not hrp or not hum or hum.Health <= 0 then
+				task.wait(0.8)
+			else
+				local pp, model, cf = findStealTarget(hrp)
+				if pp and cf then
+					if pp == lastPrompt then
+						samePromptCount += 1
+					else
+						lastPrompt = pp
+						samePromptCount = 1
+					end
+					if samePromptCount >= 3 then
+						samePromptCount = 0
+						lastPrompt = nil
+						stealBusy = false
+						autoRespawn("Steal loop detected -> Auto Respawn")
+					else
+						stealBusy = true
+						local petLabel = (model and model.Name) or (pp.ObjectText ~= "" and pp.ObjectText) or "Pet"
+						statusLbl.Text = "Stealing: " .. petLabel
+						if (cf.Position - hrp.Position).Magnitude > 10 then
+							validTp(cf * CFrame.new(0, 0, 2.5), function() return not act.autoSteal end)
+							task.wait(0.15)
+						end
+						if type(fireproximityprompt) == "function" then
+							pcall(function() pp.MaxActivationDistance = 999 end)
+							pcall(fireproximityprompt, pp)
+						end
+						task.wait(0.25)
+						statusLbl.Text = "Delivering (" .. stealMethod .. ") -> SafeZone"
+						deliverToSafeZone()
+						stealBusy = false
+						statusLbl.Text = act.autoBreak and "Valid Steal! Resuming Break..." or "Valid Steal!"
+						task.wait(0.35)
+					end
+				else
+					lastPrompt = nil
+					samePromptCount = 0
+					task.wait(0.6)
+				end
+			end
+		end
+		stealBusy = false
+		statusLbl.Text = "Auto Steal stopped"
+	end
+
+	addToggle(slayPage, "Auto Steal Pet", "autoSteal", function(on, setVisual)
+		if on and type(fireproximityprompt) ~= "function" then
+			act.autoSteal = false
+			setVisual(false)
+			statusLbl.Text = "Executor tidak support prompt"
+			return
+		end
+		if on then
+			task.spawn(stealLoop)
+			statusLbl.Text = "Auto Steal ON (" .. stealMethod .. ")"
+		else
+			stealBusy = false
+			statusLbl.Text = "Auto Steal OFF"
+		end
+	end)
+
+	local methodBtnRef
+	do
+		local card = Instance.new("Frame")
+		card.Size = UDim2.new(1, 0, 0, 32)
+		card.BackgroundColor3 = pal.row
+		card.BorderSizePixel = 0
+		card.ZIndex = 8
+		card.Parent = slayPage
+		round(card, 7)
+		stroke(card, pal.border, 1)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Position = UDim2.fromOffset(10, 0)
+		lbl.Size = UDim2.new(1, -86, 1, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = "Steal Delivery Mode"
+		lbl.Font = Enum.Font.GothamMedium
+		lbl.TextSize = 11
+		lbl.TextColor3 = pal.text
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.ZIndex = 9
+		lbl.Parent = card
+
+		local b = Instance.new("TextButton")
+		b.AnchorPoint = Vector2.new(1, 0.5)
+		b.Position = UDim2.new(1, -6, 0.5, 0)
+		b.Size = UDim2.fromOffset(66, 22)
+		b.BackgroundColor3 = pal.accent
+		b.BorderSizePixel = 0
+		b.Text = "TP"
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 10.5
+		b.TextColor3 = Color3.new(1, 1, 1)
+		b.ZIndex = 9
+		b.Parent = card
+		round(b, 6)
+		stroke(b, pal.accentBright, 1)
+		b.MouseButton1Click:Connect(function()
+			stealMethod = (stealMethod == "TP") and "Speed" or "TP"
+			b.Text = (stealMethod == "TP") and "TP" or "Speed"
+			statusLbl.Text = "Delivery: " .. (stealMethod == "TP" and "Teleport" or "Fast Speed (150)")
+		end)
+		methodBtnRef = b
+	end
+
+	do
+		local card = Instance.new("Frame")
+		card.Size = UDim2.new(1, 0, 0, 32)
+		card.BackgroundColor3 = pal.row
+		card.BorderSizePixel = 0
+		card.ZIndex = 8
+		card.Parent = slayPage
+		round(card, 7)
+		stroke(card, pal.border, 1)
+
+		local box = Instance.new("TextBox")
+		box.Position = UDim2.fromOffset(8, 4)
+		box.Size = UDim2.new(1, -16, 1, -8)
+		box.BackgroundColor3 = pal.inputBg
+		box.BorderSizePixel = 0
+		box.ClearTextOnFocus = false
+		box.PlaceholderText = "Filter Pet (kosong = semua, mis: Mythic, Secret)"
+		box.PlaceholderColor3 = pal.muted
+		box.Text = ""
+		box.Font = Enum.Font.GothamMedium
+		box.TextSize = 10
+		box.TextColor3 = pal.text
+		box.TextXAlignment = Enum.TextXAlignment.Left
+		box.ZIndex = 9
+		box.Parent = card
+		round(box, 5)
+		stroke(box, pal.border, 1)
+
+		box:GetPropertyChangedSignal("Text"):Connect(function()
+			stealFilterText = box.Text
+		end)
+	end
+
+	addToggle(slayPage, "Shell Magnet (" .. SHELL_RANGE .. " stud)", "shellMagnet", function(on)
+		if on and type(fireproximityprompt) ~= "function" then
+			act.shellMagnet = false
+			statusLbl.Text = "Executor tidak support prompt"
+			return
+		end
+		if on then task.spawn(shellLoop) end
+		statusLbl.Text = on and "Shell Magnet ON" or "Shell Magnet OFF"
+	end)
+
+	addAction(slayPage, "All Areas ON/OFF", "Toggle", function()
+		local anyOff = false
+		for _, z in ipairs(ZONES) do
+			if not act["zone_" .. z] then anyOff = true break end
+		end
+		for _, z in ipairs(ZONES) do
+			act["zone_" .. z] = anyOff
+			if zoneSetters[z] then zoneSetters[z](anyOff) end
+		end
+		statusLbl.Text = anyOff and "All areas ON" or "All areas OFF"
+	end)
+
+	for _, z in ipairs(ZONES) do
+		act["zone_" .. z] = true
+		zoneSetters[z] = addToggle(slayPage, "Area: " .. z, "zone_" .. z)
+	end
+
+	-- menu map & plot (from full map dump)
+	local function getGameWorld()
+		return workspace:FindFirstChild("GameWorld")
+	end
+
+	local function getMyPlot()
+		local gw = getGameWorld()
+		local plots = gw and gw:FindFirstChild("Plots")
+		if not plots then return nil, nil end
+		local idx = plr:GetAttribute("PlotIndex")
+		if idx ~= nil then
+			local p = plots:FindFirstChild("Plot" .. tostring(idx))
+			if p then return p, idx end
+		end
+		return nil, idx
+	end
+
+	local function triggerPromptOrTp(promptObj, fallbackCf, label)
+		if promptObj and promptObj:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
+			pcall(function() promptObj.MaxActivationDistance = 999 end)
+			local ok = pcall(fireproximityprompt, promptObj)
+			if ok then
+				statusLbl.Text = "Triggered: " .. label
+				return true
+			end
+		end
+		local targetCf = (promptObj and promptObj.Parent and findCFrame(promptObj.Parent)) or fallbackCf
+		if targetCf and safeTp(targetCf) then
+			statusLbl.Text = "TP -> " .. label
+			return true
+		end
+		statusLbl.Text = label .. " not found"
+		return false
+	end
+
+	addAction(mapPage, "TP to My Plot", "My Plot", function()
+		local myPlot, idx = getMyPlot()
+		local cf = myPlot and findCFrame(myPlot)
+		if cf and safeTp(cf) then
+			statusLbl.Text = "TP -> Plot " .. tostring(idx)
+		else
+			statusLbl.Text = "My Plot not found"
+		end
+	end)
+
+	addAction(mapPage, "Open Pen Board", "Pen", function()
+		local myPlot = getMyPlot()
+		local pb = myPlot and myPlot:FindFirstChild("PenBoard")
+		local board = pb and pb:FindFirstChild("Board")
+		local spot = board and board:FindFirstChild("PromptSpot")
+		local pp = spot and spot:FindFirstChild("PenPrompt")
+		triggerPromptOrTp(pp, spot and findCFrame(spot), "Pen Board")
+	end)
+
+	addAction(mapPage, "Open Upgrade Board", "Upgrade", function()
+		local myPlot = getMyPlot()
+		local ub = myPlot and myPlot:FindFirstChild("UpgradeBoard")
+		local board = ub and ub:FindFirstChild("Board")
+		local spot = board and board:FindFirstChild("PromptSpot")
+		local pp = spot and spot:FindFirstChild("UpgradePrompt")
+		triggerPromptOrTp(pp, spot and findCFrame(spot), "Upgrade Board")
+	end)
+
+	addToggle(mapPage, "Auto Hatch / Grow Eggs", "autoHatch", function(on, setVisual)
+		if on and type(fireproximityprompt) ~= "function" then
+			act.autoHatch = false
+			setVisual(false)
+			statusLbl.Text = "Executor tidak support prompt"
+			return
+		end
+		statusLbl.Text = on and "Auto Hatch / Grow ON" or "Auto Hatch OFF"
+		if on then
+			task.spawn(function()
+				while act.autoHatch do
+					local myPlot = getMyPlot()
+					local penPets = myPlot and myPlot:FindFirstChild("PenPets")
+					if penPets then
+						for _, desc in ipairs(penPets:GetDescendants()) do
+							if not act.autoHatch then break end
+							if desc:IsA("ProximityPrompt") and desc.Enabled then
+								local n = desc.Name
+								if n == "Hatch" or n == "GrowAll" then
+									pcall(function() desc.MaxActivationDistance = 999 end)
+									pcall(fireproximityprompt, desc)
+								end
+							end
+						end
+					end
+					task.wait(0.8)
+				end
+			end)
+		end
+	end)
+
+	local HUB_SPOTS = {
+		{label = "SafeZone (Hub)", btn = "TP", path = {"Hub", "Floor"}, cf = CFrame.new(0, 3.5, 87.6)},
+		{label = "Guardian Grove", btn = "TP", path = {"GuardianGrove"}, cf = CFrame.new(-40, 7.2, -62)},
+		{label = "Fuse Machine", btn = "Open", path = {"FuseMachine", "PromptAnchor", "OpenPrompt"}, cf = CFrame.new(-112.2, 3.9, 10.2), isPrompt = true},
+		{label = "Free Gift Stall", btn = "Claim", path = {"Stalls", "FreeGift", "PromptAnchor", "ProximityPrompt"}, cf = CFrame.new(106.5, 4.9, 9.0), isPrompt = true},
+		{label = "Trail Stall", btn = "Open", path = {"Stalls", "TrailStall", "PromptAnchor", "ProximityPrompt"}, cf = CFrame.new(82.2, 4.1, 16.0), isPrompt = true},
+		{label = "Gear Stall", btn = "Open", path = {"Stalls", "GearStall", "PromptAnchor", "ProximityPrompt"}, cf = CFrame.new(-82.1, 4.0, 15.2), isPrompt = true},
+		{label = "Shell Stall", btn = "Open", path = {"Stalls", "ShellStall", "PromptAnchor", "ProximityPrompt"}, cf = CFrame.new(64.2, 4.0, 16.5), isPrompt = true}
+	}
+
+	for _, spot in ipairs(HUB_SPOTS) do
+		addAction(mapPage, spot.label, spot.btn, function()
+			local cur = getGameWorld()
+			for _, name in ipairs(spot.path) do
+				cur = cur and cur:FindFirstChild(name)
+			end
+			if spot.isPrompt then
+				triggerPromptOrTp(cur, spot.cf, spot.label)
+			else
+				local cf = (cur and findCFrame(cur)) or spot.cf
+				if cf and safeTp(cf) then
+					statusLbl.Text = "TP -> " .. spot.label
+				else
+					statusLbl.Text = spot.label .. " not found"
+				end
+			end
+		end)
+	end
+
+	local ZONE_TELEPORTS = {
+		{name = "Meadow", z = -55.0},
+		{name = "Sahara", z = -183.5},
+		{name = "Frost", z = -348.5},
+		{name = "Clouds", z = -566.5},
+		{name = "Lake", z = -852.0},
+		{name = "Coral", z = -1204.5},
+		{name = "Volcanic", z = -1693.5},
+		{name = "CherryBlossom", z = -2284.5},
+		{name = "Space", z = -2875.5},
+		{name = "Shroom", z = -3466.5},
+		{name = "Paradise", z = -4057.5},
+		{name = "Rift", z = -4803.0},
+		{name = "Prismatic", z = -5823.0}
+	}
+
+	for _, zInfo in ipairs(ZONE_TELEPORTS) do
+		addAction(mapPage, "Zone: " .. zInfo.name, "TP", function()
+			task.spawn(function()
+				local gw = getGameWorld()
+				local zonesFolder = gw and gw:FindFirstChild("Zones")
+				local zModel = zonesFolder and zonesFolder:FindFirstChild(zInfo.name)
+				local floor = zModel and zModel:FindFirstChild("Floor")
+				local cf = (floor and findCFrame(floor)) or CFrame.new(0, 2, zInfo.z)
+				statusLbl.Text = "Teleporting -> " .. zInfo.name
+				if validTp(cf) then
+					statusLbl.Text = "TP -> " .. zInfo.name
+				end
+			end)
+		end)
+	end
+
+	selectCategory(1)
+
+	local conns = {}
+	local orbitAngle = 0
+	local expTimer = 0
+
+	table.insert(conns, Players.PlayerAdded:Connect(function()
+		if pickerWin.Visible then refreshPlayerList() end
+	end))
+
+	table.insert(conns, Players.PlayerRemoving:Connect(function(leftPlr)
+		if spectateTarget == leftPlr then resetSpectate() end
+		if lockedTarget == leftPlr then lockedTarget = nil end
+		if headSitTarget == leftPlr then headSitTarget = nil end
+		if pickerWin.Visible then refreshPlayerList() end
+	end))
+
+	table.insert(conns, UIS.TouchTapInWorld:Connect(function(pos2D, processedByUI)
+		if processedByUI or not act.tapTp then return end
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		local ray = cam:ViewportPointToRay(pos2D.X, pos2D.Y)
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		if plr.Character then
+			params.FilterDescendantsInstances = {plr.Character}
+		end
+		local res = workspace:Raycast(ray.Origin, ray.Direction * 1200, params)
+		if res and res.Position then
+			safeTp(CFrame.new(res.Position))
+			statusLbl.Text = "Tap TP"
+		end
+	end))
+
+	table.insert(conns, UIS.JumpRequest:Connect(function()
+		if act.infJump and not act.fly then
+			local hum = getHum()
+			if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+		end
+	end))
+
+	table.insert(conns, RunService.Stepped:Connect(function()
+		if (act.noclip or act.fly) and plr.Character then
+			for _, part in ipairs(plr.Character:GetDescendants()) do
+				if part:IsA("BasePart") then part.CanCollide = false end
+			end
+		end
+	end))
+
+	table.insert(conns, RunService.RenderStepped:Connect(function(dt)
+		if act.stickEsp then
+			stickmanEsp.update(true)
+		end
+
+		if licenseInfo and licenseInfo.expiresAt then
+			expTimer += dt
+			if expTimer >= 1 then
+				expTimer = 0
+				local left = licenseInfo.expiresAt - os.time()
+				if left <= 0 then
+					for k in pairs(act) do act[k] = false end
+					stickmanEsp.cleanup()
+					clearSavedLicense()
+					for _, c in ipairs(conns) do
+						if c.Connected then c:Disconnect() end
+					end
+					sg:Destroy()
+					return
+				end
+				expLbl.Text = "Exp: " .. formatRemaining(left)
+			end
+		end
+
+		local hum = getHum()
+		local hrp = getHrp()
+		local cam = workspace.CurrentCamera
+
+		if spectateTarget and cam then
+			local tHum = spectateTarget.Character and spectateTarget.Character:FindFirstChildOfClass("Humanoid")
+			if tHum then
+				cam.CameraSubject = tHum
+			end
+		end
+
+		if lockedTarget and hrp then
+			local tRoot = lockedTarget.Character and lockedTarget.Character:FindFirstChild("HumanoidRootPart")
+			if tRoot then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				hrp.CFrame = tRoot.CFrame * CFrame.new(0, 0.5, 2.2)
+			end
+		elseif headSitTarget and hrp then
+			local tHead = headSitTarget.Character and headSitTarget.Character:FindFirstChild("Head")
+			if tHead then
+				if hum then hum.Sit = true end
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				hrp.CFrame = tHead.CFrame * CFrame.new(0, 2.2, 0)
+			end
+		elseif act.fakeLag and hrp and freezeCFrame then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = freezeCFrame
+		end
+
+		if act.selfSpin and hrp then
+			hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(24), 0)
+		end
+
+		if act.antiFall and hrp and safetyPad and safetyPad.Parent then
+			if hrp.AssemblyLinearVelocity.Y < -35 then
+				safetyPad.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 4, hrp.Position.Z)
+			else
+				safetyPad.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 6.5, hrp.Position.Z)
+			end
+		end
+
+		if act.fly and hrp then
+			if hum then pcall(function() hum.PlatformStand = true end) end
+			local vel = Vector3.zero
+			if hum and hum.MoveDirection.Magnitude > 0.05 and cam then
+				local fwd = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+				local rgt = Vector3.new(cam.CFrame.RightVector.X, 0, cam.CFrame.RightVector.Z)
+				local dir = cam.CFrame.LookVector * hum.MoveDirection:Dot(fwd) + cam.CFrame.RightVector * hum.MoveDirection:Dot(rgt)
+				if dir.Magnitude > 0.001 then vel += dir.Unit * FLY_SPD end
+			end
+			if flyUpHolding then
+				vel += Vector3.new(0, FLY_SPD * 0.7, 0)
+			elseif flyDownHolding then
+				vel -= Vector3.new(0, FLY_SPD * 0.7, 0)
+			end
+			hrp.AssemblyLinearVelocity = vel
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		elseif act.fastMove and hum then
+			hum.WalkSpeed = WALK_FAST
+			pcall(function()
+				hum.UseJumpPower = true
+				hum.JumpPower = JUMP_FAST
+			end)
+			if hrp and hum.MoveDirection.Magnitude > 0.05 then
+				local st = hum:GetState()
+				if st == Enum.HumanoidStateType.Freefall or st == Enum.HumanoidStateType.Jumping then
+					local flat = Vector3.new(hum.MoveDirection.X, 0, hum.MoveDirection.Z).Unit * AIR_FAST
+					hrp.AssemblyLinearVelocity = Vector3.new(flat.X, hrp.AssemblyLinearVelocity.Y, flat.Z)
+				end
+			end
+		end
+
+		if act.carry and hrp then
+			local pullCf = hrp.CFrame * CFrame.new(0, 0, -CARRY_GAP)
+			for _, other in ipairs(Players:GetPlayers()) do
+				if other ~= plr and other.Character then
+					local oRoot = other.Character:FindFirstChild("HumanoidRootPart")
+					local oHum = other.Character:FindFirstChildOfClass("Humanoid")
+					if oRoot and oHum and oHum.Health > 0 and (oRoot.Position - hrp.Position).Magnitude <= CARRY_DIST then
+						pcall(function()
+							oRoot.AssemblyLinearVelocity = Vector3.zero
+							oRoot.AssemblyAngularVelocity = Vector3.zero
+							oRoot.CFrame = oRoot.CFrame:Lerp(pullCf, 0.45)
+						end)
+					end
+				end
+			end
+		end
+
+		if act.spinOrbit and hrp then
+			orbitAngle += dt * 7
+			local idx = 0
+			for _, other in ipairs(Players:GetPlayers()) do
+				if other ~= plr and other.Character then
+					local oRoot = other.Character:FindFirstChild("HumanoidRootPart")
+					local oHum = other.Character:FindFirstChildOfClass("Humanoid")
+					if oRoot and oHum and oHum.Health > 0 and (oRoot.Position - hrp.Position).Magnitude <= SPIN_DIST then
+						idx += 1
+						local ang = orbitAngle + (idx * 1.1)
+						local orbitPos = hrp.Position + Vector3.new(math.cos(ang) * 5.5, 1.5, math.sin(ang) * 5.5)
+						pcall(function()
+							oRoot.AssemblyLinearVelocity = Vector3.zero
+							oRoot.CFrame = CFrame.lookAt(orbitPos, hrp.Position)
+						end)
+					end
+				end
+			end
+		end
+
+		if act.flingNearby and hrp then
+			for _, other in ipairs(Players:GetPlayers()) do
+				if other ~= plr and other.Character then
+					local oRoot = other.Character:FindFirstChild("HumanoidRootPart")
+					local oHum = other.Character:FindFirstChildOfClass("Humanoid")
+					if oRoot and oHum and oHum.Health > 0 and (oRoot.Position - hrp.Position).Magnitude <= FLING_DIST then
+						pcall(function()
+							local pushDir = (oRoot.Position - hrp.Position)
+							if pushDir.Magnitude < 0.1 then pushDir = hrp.CFrame.LookVector end
+							oRoot.AssemblyLinearVelocity = pushDir.Unit * 140 + Vector3.new(0, 120, 0)
+							oRoot.AssemblyAngularVelocity = Vector3.new(45, 45, 45)
+						end)
+					end
+				end
+			end
+		end
+	end))
+
+	closeBtn.MouseButton1Click:Connect(function()
+		for k in pairs(act) do act[k] = false end
+		lockedTarget = nil
+		headSitTarget = nil
+		resetSpectate()
+		stickmanEsp.cleanup()
+		if safetyPad then
+			safetyPad:Destroy()
+			safetyPad = nil
+		end
+		Lighting.Brightness = origLighting.Brightness
+		Lighting.ClockTime = origLighting.ClockTime
+		Lighting.FogEnd = origLighting.FogEnd
+		Lighting.GlobalShadows = origLighting.GlobalShadows
+		Lighting.Ambient = origLighting.Ambient
+		for _, c in ipairs(conns) do
+			if c.Connected then c:Disconnect() end
+		end
+		local hum = getHum()
+		local hrp = getHrp()
+		if hum then
+			pcall(function() hum.PlatformStand = false end)
+			hum.Sit = false
+			hum:Move(Vector3.zero, false)
+			hum.WalkSpeed = 16
+			pcall(function() hum.UseJumpPower = true; hum.JumpPower = 50 end)
+		end
+		if hrp then hrp.AssemblyLinearVelocity = Vector3.zero end
+		sg:Destroy()
+	end)
+end
+
+-- skip key system kalau license key sudah diisi di atas
+local presetOk, presetInfo = validateLicense(LICENSE_KEY)
+if presetOk and presetInfo then
+	openHub(presetInfo)
+	return
+end
+
+-- auto-login dari key yang tersimpan
+local savedNote
+local savedKey, savedExp = loadSavedLicense()
+if savedKey then
+	local okS, infoS, msgS = validateLicense(savedKey, savedExp, true)
+	if okS and infoS then
+		openHub(infoS)
+		return
+	end
+	clearSavedLicense()
+	savedNote = msgS
+end
+
+-- form input key
+local authSg = Instance.new("ScreenGui")
+authSg.Name = "VeronMountSawitAuth"
+authSg.ResetOnSpawn = false
+authSg.DisplayOrder = 9999
+authSg.Parent = uiParent
+
+local authWin = Instance.new("Frame")
+authWin.Size = UDim2.fromOffset(330, 186)
+authWin.Position = UDim2.new(0.5, -165, 0.5, -93)
+authWin.BackgroundColor3 = pal.backdrop
+authWin.BorderSizePixel = 0
+authWin.Parent = authSg
+round(authWin, 10)
+stroke(authWin, pal.border, 1.2)
+
+local authBar = Instance.new("Frame")
+authBar.Size = UDim2.new(0, 3, 1, 0)
+authBar.BackgroundColor3 = pal.accentBright
+authBar.BorderSizePixel = 0
+authBar.Parent = authWin
+round(authBar, 2)
+
+local authHeader = Instance.new("Frame")
+authHeader.Position = UDim2.fromOffset(12, 8)
+authHeader.Size = UDim2.new(1, -20, 0, 42)
+authHeader.BackgroundTransparency = 1
+authHeader.Parent = authWin
+dragify(authWin, authHeader)
+
+makeVMark(authHeader, 38, 0, 2, 6, true)
+
+local authTitle = Instance.new("TextLabel")
+authTitle.Position = UDim2.fromOffset(46, 2)
+authTitle.Size = UDim2.new(1, -76, 0, 18)
+authTitle.BackgroundTransparency = 1
+authTitle.Text = "Veron Hub • Mobile"
+authTitle.Font = Enum.Font.GothamBold
+authTitle.TextSize = 13.5
+authTitle.TextColor3 = pal.text
+authTitle.TextXAlignment = Enum.TextXAlignment.Left
+authTitle.Parent = authHeader
+
+local authSub = Instance.new("TextLabel")
+authSub.Position = UDim2.fromOffset(46, 21)
+authSub.Size = UDim2.new(1, -76, 0, 15)
+authSub.BackgroundTransparency = 1
+authSub.Text = "Delta & Arceus X Edition"
+authSub.Font = Enum.Font.GothamMedium
+authSub.TextSize = 10
+authSub.TextColor3 = pal.muted
+authSub.TextXAlignment = Enum.TextXAlignment.Left
+authSub.Parent = authHeader
+
+local authClose = Instance.new("TextButton")
+authClose.AnchorPoint = Vector2.new(1, 0.5)
+authClose.Position = UDim2.new(1, 0, 0.5, 0)
+authClose.Size = UDim2.fromOffset(24, 24)
+authClose.BackgroundColor3 = pal.row
+authClose.BorderSizePixel = 0
+authClose.Text = "×"
+authClose.Font = Enum.Font.GothamBold
+authClose.TextSize = 13
+authClose.TextColor3 = pal.muted
+authClose.Parent = authHeader
+round(authClose, 6)
+stroke(authClose, pal.border, 1)
+
+local inputBox = Instance.new("Frame")
+inputBox.Position = UDim2.fromOffset(12, 56)
+inputBox.Size = UDim2.new(1, -24, 0, 34)
+inputBox.BackgroundColor3 = pal.inputBg
+inputBox.BorderSizePixel = 0
+inputBox.Parent = authWin
+round(inputBox, 7)
+local inputStroke = stroke(inputBox, pal.border, 1)
+
+local keyTag = Instance.new("TextLabel")
+keyTag.Position = UDim2.fromOffset(10, 0)
+keyTag.Size = UDim2.fromOffset(32, 34)
+keyTag.BackgroundTransparency = 1
+keyTag.Text = "KEY"
+keyTag.Font = Enum.Font.GothamBold
+keyTag.TextSize = 10
+keyTag.TextColor3 = pal.accentBright
+keyTag.TextXAlignment = Enum.TextXAlignment.Left
+keyTag.Parent = inputBox
+
+local keyInput = Instance.new("TextBox")
+keyInput.Position = UDim2.fromOffset(42, 0)
+keyInput.Size = UDim2.new(1, -48, 1, 0)
+keyInput.BackgroundTransparency = 1
+keyInput.BorderSizePixel = 0
+keyInput.ClearTextOnFocus = false
+keyInput.PlaceholderText = "VERON-X-XXXXXX-XXXX"
+keyInput.PlaceholderColor3 = pal.muted
+keyInput.Text = ""
+keyInput.Font = Enum.Font.Code
+keyInput.TextSize = 11.5
+keyInput.TextColor3 = pal.text
+keyInput.TextXAlignment = Enum.TextXAlignment.Left
+keyInput.Parent = inputBox
+
+local btnRow = Instance.new("Frame")
+btnRow.Position = UDim2.fromOffset(12, 98)
+btnRow.Size = UDim2.new(1, -24, 0, 34)
+btnRow.BackgroundTransparency = 1
+btnRow.Parent = authWin
+
+local pasteBtn = Instance.new("TextButton")
+pasteBtn.Position = UDim2.fromOffset(0, 0)
+pasteBtn.Size = UDim2.fromOffset(70, 34)
+pasteBtn.BackgroundColor3 = pal.row
+pasteBtn.BorderSizePixel = 0
+pasteBtn.Text = "Paste"
+pasteBtn.Font = Enum.Font.GothamBold
+pasteBtn.TextSize = 11
+pasteBtn.TextColor3 = pal.text
+pasteBtn.Parent = btnRow
+round(pasteBtn, 7)
+stroke(pasteBtn, pal.border, 1)
+
+local actBtn = Instance.new("TextButton")
+actBtn.Position = UDim2.fromOffset(78, 0)
+actBtn.Size = UDim2.new(1, -78, 1, 0)
+actBtn.BackgroundColor3 = pal.accent
+actBtn.BorderSizePixel = 0
+actBtn.Text = "Activate Key"
+actBtn.Font = Enum.Font.GothamBold
+actBtn.TextSize = 11
+actBtn.TextColor3 = Color3.new(1, 1, 1)
+actBtn.Parent = btnRow
+round(actBtn, 7)
+stroke(actBtn, pal.accentBright, 1)
+
+local footLbl = Instance.new("TextLabel")
+footLbl.Position = UDim2.fromOffset(12, 144)
+footLbl.Size = UDim2.fromOffset(125, 22)
+footLbl.BackgroundTransparency = 1
+footLbl.Text = "CHIMERA STORE"
+footLbl.Font = Enum.Font.GothamBold
+footLbl.TextSize = 10
+footLbl.TextColor3 = pal.muted
+footLbl.TextXAlignment = Enum.TextXAlignment.Left
+footLbl.Parent = authWin
+
+local authMsg = Instance.new("TextLabel")
+authMsg.Position = UDim2.fromOffset(138, 144)
+authMsg.Size = UDim2.new(1, -150, 0, 22)
+authMsg.BackgroundTransparency = 1
+authMsg.Text = "Day • Week • Month • Lifetime"
+authMsg.Font = Enum.Font.GothamMedium
+authMsg.TextSize = 10
+authMsg.TextColor3 = pal.muted
+authMsg.TextXAlignment = Enum.TextXAlignment.Right
+authMsg.Parent = authWin
+
+if savedNote then
+	authMsg.Text = savedNote
+	authMsg.TextColor3 = pal.err
+end
+
+pasteBtn.MouseButton1Click:Connect(function()
+	if type(getclipboard) == "function" then
+		local ok, clip = pcall(getclipboard)
+		if ok and type(clip) == "string" and clip ~= "" then
+			keyInput.Text = string.gsub(clip, "%s+", "")
+			inputStroke.Color = pal.border
+			authMsg.Text = "Pasted from clipboard"
+			authMsg.TextColor3 = pal.text
+			return
+		end
+	end
+	authMsg.Text = "Tap box & paste manually"
+	authMsg.TextColor3 = pal.err
+end)
+
+local function submitKey()
+	local ok, info, msg = validateLicense(keyInput.Text)
+	if ok and info then
+		saveLicense(info)
+		if info.expiresAt then markKeyUsed(info.key) end
+		inputStroke.Color = pal.ok
+		authMsg.Text = msg
+		authMsg.TextColor3 = pal.ok
+		task.wait(0.15)
+		authSg:Destroy()
+		openHub(info)
+	else
+		inputStroke.Color = pal.err
+		authMsg.Text = msg
+		authMsg.TextColor3 = pal.err
+	end
+end
+
+actBtn.MouseButton1Click:Connect(submitKey)
+keyInput.FocusLost:Connect(function(enterPressed)
+	if enterPressed then submitKey() end
+end)
+authClose.MouseButton1Click:Connect(function()
+	authSg:Destroy()
+end)
