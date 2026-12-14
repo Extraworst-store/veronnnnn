@@ -1,0 +1,4999 @@
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+
+local plr = Players.LocalPlayer
+while not plr do
+	task.wait(0.1)
+	plr = Players.LocalPlayer
+end
+
+-- config utama
+local LICENSE_KEY = "" -- isi key kalau mau langsung bypass, contoh: "VERON-W-XXXXXX-XXXX"
+local WORKSPACE_DIR = "VeronHub_SlayEgg"
+local LOGO_FILE = WORKSPACE_DIR .. "/veron_logo.png" -- atau rbxassetid://... / IMG_2194.png
+local LOGO_URL = "" -- isi raw URL IMG_2194.png jika ingin auto-download
+local BG_FILE = WORKSPACE_DIR .. "/veron_bg.jpg" -- atau rbxassetid://... / IMG_2144.jpg
+local BG_URL = "" -- isi raw URL IMG_2144.jpg jika ingin auto-download
+
+local KEY_SALT = "CHIMERA_VERON_SAWIT_2026"
+local KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+local DAY_SECONDS = 86400
+local WEEK_SECONDS = 604800
+local MONTH_SECONDS = 2592000 -- 30 hari
+local LICENSE_FILE = WORKSPACE_DIR .. "/license.dat"
+local USED_FILE = WORKSPACE_DIR .. "/used_keys.dat"
+
+-- setelan Slay Steal an Egg
+local TP_HOP_STUDS = 42     -- jarak tiap hop (42 stud / 0.10s = 420 stud/detik)
+local TP_HOP_WAIT = 0.10    -- jeda antar hop agar stabil 420 stud/detik (tidak tergantung FPS)
+local TP_HOP_RETRY = 2      -- ulang hop jika ditarik balik
+local TP_HOP_TOLERANCE = 8  -- toleransi selisih posisi setelah hop
+local AREA_STAGE_PAUSE = 0 -- tanpa jeda antar area agar pergerakan langsung nyambung
+local SLAY_RB_PAUSE_MIN = 2.0
+local SLAY_RB_PAUSE_MAX = 3.0
+local SLAY_HIT_WAIT = 0.18
+local SLAY_POST_EGG_MIN = 0.4
+local SLAY_POST_EGG_MAX = 0.7
+local SLAY_STUCK_SEC = 7
+local DIRECT_TP_DIST = 120 -- jarak > 120 stud dari base otomatis respawn + direct TP
+local STEAL_TWEEN_SPEED = 240 -- kecepatan tween default (stud/detik, bisa diatur di UI)
+local BASE_Z_THRESHOLD = -15 -- Z > -15 dianggap masih di area base/SafeZone
+local SHELL_RANGE = 40
+
+-- daftar rarity pet
+local RARITIES = {
+	"Common", "Uncommon", "Rare", "Epic", "Legendary", "Mythic", "Divine",
+	"Cosmic", "Secret", "Celestial", "Impossible", "Abyssal", "Demonic", "Seraphic",
+	"Transcendent", "Primordial"
+}
+
+-- daftar area dari GameWorld.Zones (urut dari dekat ke jauh pada sumbu -Z)
+local AREAS = {
+	{id = "Meadow", z = -55.0},
+	{id = "Sahara", z = -183.5},
+	{id = "Frost", z = -348.5},
+	{id = "Clouds", z = -566.5},
+	{id = "Lake", z = -852.0},
+	{id = "Coral", z = -1204.5},
+	{id = "Volcanic", z = -1693.5},
+	{id = "CherryBlossom", z = -2284.5},
+	{id = "Space", z = -2875.5},
+	{id = "Shroom", z = -3466.5},
+	{id = "Paradise", z = -4057.5},
+	{id = "Rift", z = -4803.0},
+	{id = "Prismatic", z = -5823.0},
+	{id = "Winter", z = -7118.0}
+}
+
+-- titik interaktif di Winter.Dressing.MachinePlaza & PlazaFloor
+local PLAZA_SPOTS = {
+	{id = "PlazaFloor", label = "Plaza Floor", pos = Vector3.new(0.0, 3.0, -7946.0)},
+	{id = "BossRift", label = "Boss Rift", pos = Vector3.new(0.0, 4.8, -7943.0)},
+	{id = "EnchantMachine", label = "Enchant Machine", pos = Vector3.new(-37.7, 9.3, -7984.9)},
+	{id = "DivineFuseMachine", label = "Divine Fuse", pos = Vector3.new(39.7, 9.2, -7985.6)},
+	{id = "GlitchShop", label = "Glitch Shop", pos = Vector3.new(0.0, 3.3, -8013.0)}
+}
+
+-- jalur keberangkatan & kembali hasil RouteDumper (menunggu RETURN_PATH agar sinkron sebelum diaktifkan)
+local USE_CUSTOM_ROUTE = true
+local OUTBOUND_ENTRY_POINT = Vector3.new(-95.6, 3.0, 6.7)
+local OUTBOUND_PATH = {
+	Vector3.new(-95.6, 3.0, 6.7),
+	Vector3.new(-91.9, 3.0, -33.4),
+	Vector3.new(-95.0, 3.0, -199.1),
+	Vector3.new(-94.9, 3.0, -355.6),
+	Vector3.new(-94.8, 12.4, -455.7),
+	Vector3.new(-94.8, 12.2, -490.9),
+	Vector3.new(-94.8, 11.1, -542.2),
+	Vector3.new(-94.7, 11.9, -650.6),
+	Vector3.new(-95.0, 3.0, -712.1),
+	Vector3.new(-94.8, 6.3, -784.9),
+	Vector3.new(-94.8, 6.6, -813.8),
+	Vector3.new(-94.9, 2.9, -899.1),
+	Vector3.new(-94.6, 11.4, -992.1),
+	Vector3.new(-92.0, 19.6, -1104.1),
+	Vector3.new(-94.8, 14.8, -1185.6),
+	Vector3.new(-94.6, 9.2, -1296.0),
+	Vector3.new(-94.8, 10.3, -1343.8),
+	Vector3.new(-94.6, 15.9, -1398.3),
+	Vector3.new(-94.9, 3.0, -1541.0),
+	Vector3.new(-94.7, 11.5, -1692.8),
+	Vector3.new(-95.0, 3.0, -1850.8),
+	Vector3.new(-94.9, 3.0, -2004.2),
+	Vector3.new(-94.9, 3.0, -2164.9),
+	Vector3.new(-94.9, 3.0, -2331.2),
+	Vector3.new(-95.0, 3.0, -2505.4),
+	Vector3.new(-95.0, 3.0, -2679.4),
+	Vector3.new(-95.0, 3.0, -2853.5),
+	Vector3.new(-95.0, 3.0, -3027.2),
+	Vector3.new(-95.0, 3.0, -3202.4),
+	Vector3.new(-94.9, 3.0, -3375.1),
+	Vector3.new(-95.0, 3.0, -3551.2),
+	Vector3.new(-95.0, 3.0, -3724.6),
+	Vector3.new(-94.9, 3.0, -3901.7),
+	Vector3.new(-95.0, 3.0, -4075.3),
+	Vector3.new(-94.9, 3.0, -4250.6),
+	Vector3.new(-94.8, 3.0, -4424.0),
+	Vector3.new(-95.0, 3.0, -4598.8),
+	Vector3.new(-94.9, 3.0, -4774.4),
+	Vector3.new(-95.0, 3.0, -4949.9),
+	Vector3.new(-94.9, 3.0, -5124.7),
+	Vector3.new(-94.9, 3.0, -5298.7),
+	Vector3.new(-95.0, 3.0, -5476.3),
+	Vector3.new(-95.0, 3.0, -5655.0),
+	Vector3.new(-94.9, 3.0, -5835.7),
+	Vector3.new(-95.0, 3.0, -6015.4),
+	Vector3.new(-94.9, 3.0, -6198.1),
+	Vector3.new(-94.9, 3.0, -6378.4),
+	Vector3.new(-95.0, 3.0, -6561.8),
+	Vector3.new(-94.9, 3.0, -6745.1),
+	Vector3.new(-95.0, 3.0, -6928.4),
+	Vector3.new(-94.9, 3.0, -7109.9),
+	Vector3.new(-94.8, 3.0, -7292.6),
+	Vector3.new(-95.0, 3.0, -7474.9),
+	Vector3.new(-95.0, 3.0, -7654.9),
+	Vector3.new(-95.0, 3.0, -7837.0)
+}
+
+local RETURN_PATH = {
+	Vector3.new(-92.9, 3.0, -6422.0),
+	Vector3.new(-95.0, 3.0, -6353.6),
+	Vector3.new(-95.0, 3.0, -6163.2),
+	Vector3.new(-92.2, 3.0, -5973.4),
+	Vector3.new(-95.0, 3.0, -5784.6),
+	Vector3.new(-95.0, 3.0, -5602.7),
+	Vector3.new(-95.0, 3.0, -5420.4),
+	Vector3.new(-95.0, 3.0, -5237.8),
+	Vector3.new(-95.0, 3.0, -5053.0),
+	Vector3.new(-95.0, 3.0, -4867.0),
+	Vector3.new(-95.0, 3.0, -4678.3),
+	Vector3.new(-95.0, 3.0, -4488.5),
+	Vector3.new(-95.0, 3.0, -4298.3),
+	Vector3.new(-95.0, 3.0, -4108.2),
+	Vector3.new(-95.0, 3.0, -3920.6),
+	Vector3.new(-95.0, 3.0, -3730.5),
+	Vector3.new(-95.0, 3.0, -3539.8),
+	Vector3.new(-95.0, 3.0, -3359.0),
+	Vector3.new(-95.1, 3.0, -3213.4),
+	Vector3.new(-95.2, 3.0, -3102.2),
+	Vector3.new(-95.2, 3.0, -2934.2),
+	Vector3.new(-95.0, 3.0, -2763.1),
+	Vector3.new(-94.7, 3.0, -2581.7),
+	Vector3.new(-95.0, 3.0, -2397.1),
+	Vector3.new(-95.0, 3.0, -2211.8),
+	Vector3.new(-95.0, 3.0, -2028.6),
+	Vector3.new(-95.0, 3.0, -1842.3),
+	Vector3.new(-95.0, 3.0, -1658.6),
+	Vector3.new(-95.0, 3.0, -1472.2),
+	Vector3.new(-94.8, 8.6, -1362.2),
+	Vector3.new(-94.9, 6.5, -1323.2),
+	Vector3.new(-94.9, 16.5, -1242.7),
+	Vector3.new(-94.9, 3.7, -1165.9),
+	Vector3.new(-95.0, 3.0, -1000.2),
+	Vector3.new(-94.9, 8.1, -952.9),
+	Vector3.new(-95.3, 5.6, -930.1),
+	Vector3.new(-94.9, 14.8, -842.1),
+	Vector3.new(-94.9, 4.5, -777.3),
+	Vector3.new(-94.9, 8.0, -695.2),
+	Vector3.new(-94.9, 7.8, -581.9),
+	Vector3.new(-94.9, 9.7, -442.7),
+	Vector3.new(-94.9, 12.4, -256.0),
+	Vector3.new(-95.0, 11.5, -68.5),
+	Vector3.new(-97.6, 3.0, 23.4)
+}
+
+local pal = {
+	backdrop = Color3.fromRGB(6, 6, 8),
+	panel = Color3.fromRGB(10, 10, 12),
+	row = Color3.fromRGB(15, 15, 18),
+	rowHover = Color3.fromRGB(22, 20, 24),
+	inputBg = Color3.fromRGB(5, 5, 7),
+	border = Color3.fromRGB(0, 0, 0),
+	outerBorder = Color3.fromRGB(0, 0, 0),
+	accent = Color3.fromRGB(175, 22, 44),
+	accentBright = Color3.fromRGB(218, 36, 62),
+	offSw = Color3.fromRGB(26, 26, 30),
+	text = Color3.fromRGB(242, 238, 240),
+	muted = Color3.fromRGB(162, 156, 160),
+	ok = Color3.fromRGB(95, 215, 135),
+	err = Color3.fromRGB(235, 75, 95)
+}
+
+-- Langsung gunakan PlayerGui agar selalu tampil di Delta Mobile
+local uiParent = plr:FindFirstChild("PlayerGui") or plr:WaitForChild("PlayerGui", 10)
+if not uiParent then
+	local okCore = pcall(function()
+		local _ = CoreGui.Name
+	end)
+	if okCore then
+		uiParent = CoreGui
+	end
+end
+if not uiParent then return end
+
+-- bersihin sisa ui lama kalau script di-re-execute
+local rootsToClean = {uiParent}
+pcall(function() table.insert(rootsToClean, CoreGui) end)
+if type(gethui) == "function" then
+	pcall(function() table.insert(rootsToClean, gethui()) end)
+end
+
+for _, root in ipairs(rootsToClean) do
+	if root then
+		pcall(function()
+			for _, v in ipairs(root:GetChildren()) do
+				if string.find(v.Name, "VeronSlayEgg") or string.find(v.Name, "VeronMountSawit") then
+					v:Destroy()
+				end
+			end
+		end)
+	end
+end
+
+local function resolveCustomAsset(primaryPath, fallbacks, remoteUrl)
+	if type(primaryPath) == "string" and string.find(primaryPath, "^rbxassetid://") then
+		return primaryPath
+	end
+	if type(remoteUrl) == "string" and remoteUrl ~= "" and type(writefile) == "function" then
+		local hasLocal = type(isfile) == "function" and pcall(isfile, primaryPath) and isfile(primaryPath)
+		if not hasLocal then
+			local okGet, body = pcall(function() return game:HttpGet(remoteUrl) end)
+			if okGet and type(body) == "string" and #body > 128 then
+				if type(makefolder) == "function" then pcall(makefolder, WORKSPACE_DIR) end
+				pcall(writefile, primaryPath, body)
+			end
+		end
+	end
+	if type(getcustomasset) ~= "function" then return "" end
+	local candidates = {primaryPath}
+	for _, fb in ipairs(fallbacks or {}) do
+		table.insert(candidates, fb)
+	end
+	for _, p in ipairs(candidates) do
+		if type(p) == "string" and p ~= "" then
+			local exists = true
+			if type(isfile) == "function" then
+				local okE, resE = pcall(isfile, p)
+				exists = okE and resE == true
+			end
+			if exists then
+				local okA, resA = pcall(getcustomasset, p)
+				if okA and type(resA) == "string" and resA ~= "" then
+					return resA
+				end
+			end
+		end
+	end
+	return ""
+end
+
+local logoAsset = resolveCustomAsset(LOGO_FILE, {"IMG_2194.png", WORKSPACE_DIR .. "/IMG_2194.png", "veron_logo.png", "veron_v.png"}, LOGO_URL)
+local bgAsset = resolveCustomAsset(BG_FILE, {"IMG_2144.jpg", WORKSPACE_DIR .. "/IMG_2144.jpg", "veron_bg.jpg", "veron_bg.png"}, BG_URL)
+
+local function formatRemaining(sec)
+	sec = math.max(0, math.floor(sec))
+	local days = math.floor(sec / 86400)
+	local hours = math.floor((sec % 86400) / 3600)
+	local mins = math.floor((sec % 3600) / 60)
+	if days > 0 then
+		return string.format("%dd %dh", days, hours)
+	elseif hours > 0 then
+		return string.format("%dh %dm", hours, mins)
+	else
+		return string.format("%dm", math.max(1, mins))
+	end
+end
+
+local function computeKeySig(tierCode, payload)
+	local raw = KEY_SALT .. ":" .. tierCode .. ":" .. payload
+	local sum = 0
+	for i = 1, #raw do
+		sum = (sum + string.byte(raw, i) * i) % 32768
+	end
+	local out = {}
+	for i = 1, 4 do
+		local idx = ((sum + i * 7) % #KEY_ALPHABET) + 1
+		out[i] = string.sub(KEY_ALPHABET, idx, idx)
+	end
+	return table.concat(out)
+end
+
+local TIERS = {
+	D = {plan = "PER DAY", badge = "1 DAY", seconds = DAY_SECONDS, msg = "Per Day license active (24h)"},
+	W = {plan = "PER WEEK", badge = "7 DAYS", seconds = WEEK_SECONDS, msg = "Per Week license active (7d)"},
+	M = {plan = "PER MONTH", badge = "1 MONTH", seconds = MONTH_SECONDS, msg = "Per Month license active (30d)"}
+}
+
+-- penyimpanan lokal
+local function hasFs()
+	return type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+end
+
+local function ensureDir()
+	if type(makefolder) == "function" then
+		pcall(makefolder, WORKSPACE_DIR)
+	end
+end
+
+local function readText(path)
+	if not hasFs() then return nil end
+	local okE, exists = pcall(isfile, path)
+	if not okE or not exists then return nil end
+	local okR, raw = pcall(readfile, path)
+	if okR and type(raw) == "string" then return raw end
+	return nil
+end
+
+local function saveLicense(info)
+	if not hasFs() or not info or not info.key then return end
+	ensureDir()
+	pcall(writefile, LICENSE_FILE, info.key .. "|" .. tostring(info.expiresAt or 0))
+end
+
+local function loadSavedLicense()
+	local raw = readText(LICENSE_FILE)
+	if not raw then return nil end
+	local key, exp = string.match(raw, "^%s*([^|%s]+)|(%d+)%s*$")
+	if not key then return nil end
+	exp = tonumber(exp)
+	return key, ((exp and exp > 0) and exp or nil)
+end
+
+local function clearSavedLicense()
+	if type(delfile) == "function" and type(isfile) == "function" then
+		pcall(function()
+			if isfile(LICENSE_FILE) then delfile(LICENSE_FILE) end
+		end)
+	elseif hasFs() then
+		pcall(writefile, LICENSE_FILE, "")
+	end
+end
+
+local function isKeyUsed(k)
+	local raw = readText(USED_FILE)
+	if not raw then return false end
+	for line in string.gmatch(raw, "[^\r\n]+") do
+		if line == k then return true end
+	end
+	return false
+end
+
+local function markKeyUsed(k)
+	if not hasFs() then return end
+	ensureDir()
+	local raw = readText(USED_FILE) or ""
+	if raw ~= "" and string.sub(raw, -1) ~= "\n" then raw = raw .. "\n" end
+	pcall(writefile, USED_FILE, raw .. k .. "\n")
+end
+
+local function validateLicense(rawKey, savedExpiry, fromSave)
+	local k = string.upper(string.gsub(tostring(rawKey or ""), "%s+", ""))
+	if k == "" then
+		return false, nil, "Enter license key"
+	end
+
+	local tier, payload, sig = string.match(k, "^VERON%-([DWML])%-([A-Z0-9]+)%-([A-Z0-9]+)$")
+	if not tier or #payload ~= 6 or #sig ~= 4 then
+		return false, nil, "Invalid license key"
+	end
+
+	if computeKeySig(tier, payload) ~= sig then
+		return false, nil, "Invalid license key"
+	end
+
+	local now = os.time()
+	if tier == "L" then
+		return true, {
+			key = k,
+			plan = "LIFETIME",
+			badge = "LIFETIME",
+			remainingText = "Unlimited",
+			expiresAt = nil
+		}, "Lifetime license active"
+	end
+
+	local t = TIERS[tier]
+	if not t then
+		return false, nil, "Invalid license key"
+	end
+
+	local exp
+	if fromSave then
+		if not savedExpiry then
+			return false, nil, "Saved license invalid"
+		end
+		exp = math.min(savedExpiry, now + t.seconds)
+		if exp <= now then
+			return false, nil, "License expired, enter new key"
+		end
+	else
+		if isKeyUsed(k) then
+			return false, nil, "Key already used"
+		end
+		exp = now + t.seconds
+	end
+
+	return true, {
+		key = k,
+		plan = t.plan,
+		badge = t.badge,
+		remainingText = formatRemaining(exp - now),
+		expiresAt = exp
+	}, t.msg
+end
+
+local function round(inst, px)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, px)
+	c.Parent = inst
+	return c
+end
+
+local function stroke(inst, col, thick)
+	local s = Instance.new("UIStroke")
+	s.Color = col
+	s.Thickness = thick or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = inst
+	return s
+end
+
+local function makeVMark(parent, size, x, y, z, keepOriginalTint)
+	local wrap = Instance.new("Frame")
+	wrap.Position = UDim2.fromOffset(x, y)
+	wrap.Size = UDim2.fromOffset(size, size)
+	wrap.BackgroundTransparency = 1
+	wrap.ZIndex = z or 8
+	wrap.Parent = parent
+
+	if logoAsset ~= "" then
+		local img = Instance.new("ImageLabel")
+		img.Size = UDim2.fromScale(1, 1)
+		img.BackgroundTransparency = 1
+		img.Image = logoAsset
+		img.ImageColor3 = keepOriginalTint and Color3.new(1, 1, 1) or pal.accentBright
+		img.ScaleType = Enum.ScaleType.Fit
+		img.ZIndex = (z or 8) + 1
+		img.Parent = wrap
+	else
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.fromScale(1, 1)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = "V"
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextSize = math.max(12, math.floor(size * 0.85))
+		lbl.TextColor3 = pal.accentBright
+		lbl.ZIndex = (z or 8) + 1
+		lbl.Parent = wrap
+	end
+	return wrap
+end
+
+local function dragify(win, handle)
+	local dragging = false
+	local dragInput = nil
+	local originPos = nil
+	local originWindowPos = nil
+
+	handle.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragInput = inp
+			originPos = inp.Position
+			originWindowPos = win.Position
+
+			inp.Changed:Connect(function()
+				if inp.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					dragInput = nil
+				end
+			end)
+		end
+	end)
+
+	UIS.InputChanged:Connect(function(inp)
+		if dragging and (inp == dragInput or inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+			local d = inp.Position - originPos
+			win.Position = UDim2.new(
+				originWindowPos.X.Scale,
+				originWindowPos.X.Offset + d.X,
+				originWindowPos.Y.Scale,
+				originWindowPos.Y.Offset + d.Y
+			)
+		end
+	end)
+end
+
+local function getHrp()
+	return plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getHum()
+	return plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+end
+
+local function findCFrame(inst)
+	if not inst then return nil end
+	if inst:IsA("BasePart") then return inst.CFrame end
+	if inst:IsA("Model") then
+		if inst.PrimaryPart then return inst.PrimaryPart.CFrame end
+		local ok, cf = pcall(inst.GetPivot, inst)
+		if ok and cf then return cf end
+		local part = inst:FindFirstChildWhichIsA("BasePart", true)
+		if part then return part.CFrame end
+	end
+	return nil
+end
+
+local noclipTransit = false
+local noclipConn = nil
+
+local function applyCharNoclip(on)
+	local ch = plr.Character
+	if not ch then return end
+	for _, p in ipairs(ch:GetDescendants()) do
+		if p:IsA("BasePart") then
+			if on then
+				p.CanCollide = false
+			elseif p.Name == "HumanoidRootPart" or p.Name == "Torso" or p.Name == "UpperTorso" or p.Name == "LowerTorso" or p.Name == "Head" then
+				p.CanCollide = true
+			end
+		end
+	end
+end
+
+local function setCharNoclip(on)
+	noclipTransit = (on == true)
+	if noclipTransit then
+		if not noclipConn then
+			noclipConn = RunService.Stepped:Connect(function()
+				if noclipTransit then
+					applyCharNoclip(true)
+				end
+			end)
+		end
+		applyCharNoclip(true)
+	else
+		applyCharNoclip(false)
+	end
+end
+
+local tpPad = nil
+local function setTpPad(pos)
+	if not pos then
+		if tpPad then
+			pcall(function() tpPad:Destroy() end)
+			tpPad = nil
+		end
+		return
+	end
+	if not tpPad or not tpPad.Parent then
+		tpPad = Instance.new("Part")
+		tpPad.Name = "VeronTpPad"
+		tpPad.Size = Vector3.new(26, 1, 26)
+		tpPad.Anchored = true
+		tpPad.CanCollide = true
+		tpPad.Transparency = 1
+		tpPad.Parent = workspace
+	end
+	tpPad.CFrame = CFrame.new(pos.X, pos.Y - 3.5, pos.Z)
+end
+
+-- hop adaptif realtime (berhenti sementara di posisi saat ini jika tarikan balik, tanpa mengulang dari awal)
+local function validTp(targetCf, shouldStopFn, onPauseFn, keepPad)
+	local hrp = getHrp()
+	if not hrp or not targetCf then
+		if not keepPad then setTpPad(nil) end
+		return false, false
+	end
+	if shouldStopFn and shouldStopFn() then
+		if not keepPad then setTpPad(nil) end
+		return false, false
+	end
+
+	local dest = Vector3.new(targetCf.Position.X, math.max(targetCf.Position.Y + 3, 4), targetCf.Position.Z)
+	local curHop = TP_HOP_STUDS
+	local cleanHops = 0
+	local retries = 0
+	local pauseCount = 0
+
+	local function cleanupTp()
+		if not keepPad then
+			setTpPad(nil)
+			setCharNoclip(false)
+		end
+	end
+
+	while true do
+		if shouldStopFn and shouldStopFn() then
+			cleanupTp()
+			return false, false
+		end
+
+		hrp = getHrp()
+		if not hrp then
+			setTpPad(nil)
+			setCharNoclip(false)
+			return false, false
+		end
+
+		local cur = hrp.Position
+		local delta = dest - cur
+		local dist = delta.Magnitude
+		local isFinal = dist <= curHop
+		local nextPos = isFinal and dest or (cur + delta.Unit * curHop)
+		nextPos = Vector3.new(nextPos.X, math.max(nextPos.Y, 4), nextPos.Z)
+
+		setCharNoclip(true)
+		setTpPad(nextPos)
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(nextPos)
+		task.wait(TP_HOP_WAIT)
+
+		hrp = getHrp()
+		if not hrp then
+			setTpPad(nil)
+			setCharNoclip(false)
+			return false, false
+		end
+
+		local diff = hrp.Position - nextPos
+		local errDist = Vector3.new(diff.X, diff.Y * 0.5, diff.Z).Magnitude
+		if errDist > TP_HOP_TOLERANCE then
+			retries += 1
+			cleanHops = 0
+			curHop = math.max(20, math.floor(curHop * 0.75))
+			if retries > TP_HOP_RETRY then
+				pauseCount += 1
+				if pauseCount > 5 then
+					cleanupTp()
+					return false, true
+				end
+				local pauseSec = SLAY_RB_PAUSE_MIN + math.random() * (SLAY_RB_PAUSE_MAX - SLAY_RB_PAUSE_MIN)
+				if onPauseFn then
+					pcall(onPauseFn, pauseSec, hrp.Position)
+				end
+				local tPause = os.clock()
+				while (os.clock() - tPause) < pauseSec do
+					if shouldStopFn and shouldStopFn() then
+						cleanupTp()
+						return false, false
+					end
+					local curH = getHrp()
+					if curH then setTpPad(curH.Position) end
+					task.wait(0.1)
+				end
+				retries = 0
+			else
+				task.wait(0.05)
+			end
+		else
+			retries = 0
+			pauseCount = 0
+			cleanHops += 1
+			if cleanHops >= 4 and curHop < TP_HOP_STUDS then
+				curHop = math.min(TP_HOP_STUDS, curHop + 4)
+				cleanHops = 0
+			end
+			if isFinal then
+				cleanupTp()
+				return true, false
+			end
+		end
+	end
+end
+
+-- helper khusus Slay Steal an Egg
+local function getEggsFolder()
+	local gw = workspace:FindFirstChild("GameWorld")
+	local gg = gw and gw:FindFirstChild("GuardianGrove")
+	return gg and gg:FindFirstChild("Eggs")
+end
+
+local function getGuardianGroveFolder()
+	local gw = workspace:FindFirstChild("GameWorld")
+	return gw and gw:FindFirstChild("GuardianGrove")
+end
+
+local function getSafeZoneCFrame()
+	local gw = workspace:FindFirstChild("GameWorld")
+	local sz = gw and (gw:FindFirstChild("SafeZone", true) or gw:FindFirstChild("Base", true))
+	if sz then
+		local cf = findCFrame(sz)
+		if cf then return cf end
+	end
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj:IsA("SpawnLocation") then
+			return obj.CFrame
+		end
+	end
+	return CFrame.new(0, 10, 10)
+end
+
+local function getSwordShopSideCFrame()
+	local gw = workspace:FindFirstChild("GameWorld")
+	local stalls = gw and gw:FindFirstChild("Stalls")
+	local gearStall = stalls and stalls:FindFirstChild("GearStall")
+	if gearStall then
+		local anchor = gearStall:FindFirstChild("PromptAnchor")
+			or (gearStall:FindFirstChild("StudShop") and gearStall.StudShop:FindFirstChild("Pad"))
+			or gearStall
+		local cf = findCFrame(anchor)
+		if cf then
+			return CFrame.new(cf.Position + Vector3.new(6, 0, 0))
+		end
+	end
+	return CFrame.new(-76.1, 4.0, 15.2)
+end
+
+local function getAdaptiveMoveSpeed(capOverride)
+	local hum = getHum()
+	local walkSpd = (hum and hum.WalkSpeed and hum.WalkSpeed > 0) and hum.WalkSpeed or 16
+	local cap = capOverride or 390
+	return math.clamp(math.floor(walkSpd * 0.79), 12, cap)
+end
+
+local function getAreaBounds(areaId, fallbackZ)
+	local gw = workspace:FindFirstChild("GameWorld")
+	local zones = gw and gw:FindFirstChild("Zones")
+	local zFolder = zones and zones:FindFirstChild(areaId)
+	local floorPart = zFolder and zFolder:FindFirstChild("Floor")
+	if not floorPart and areaId == "PlazaFloor" and zones then
+		local winter = zones:FindFirstChild("Winter")
+		floorPart = winter and winter:FindFirstChild("PlazaFloor")
+	end
+	if floorPart and floorPart:IsA("BasePart") then
+		return floorPart.Position, floorPart.Size
+	end
+	if floorPart then
+		local cf = findCFrame(floorPart)
+		if cf then
+			return cf.Position, Vector3.new(260, 1, 180)
+		end
+	end
+	return Vector3.new(0, 0, fallbackZ or -55), Vector3.new(260, 1, 180)
+end
+
+local function getPlazaSpotCFrame(spotId)
+	local gw = workspace:FindFirstChild("GameWorld")
+	local zones = gw and gw:FindFirstChild("Zones")
+	local winter = zones and zones:FindFirstChild("Winter")
+	if winter then
+		if spotId == "PlazaFloor" then
+			local pf = winter:FindFirstChild("PlazaFloor")
+			if pf and pf:IsA("BasePart") then
+				return CFrame.new(pf.Position.X, pf.Position.Y + pf.Size.Y * 0.5 + 3, pf.Position.Z)
+			end
+		else
+			local dressing = winter:FindFirstChild("Dressing")
+			local plaza = dressing and dressing:FindFirstChild("MachinePlaza")
+			if plaza then
+				local obj = plaza:FindFirstChild(spotId, true)
+				if spotId == "DivineFuseMachine" and obj then
+					obj = obj:FindFirstChild("PromptAnchor") or obj
+				end
+				local cf = obj and findCFrame(obj)
+				if cf then
+					return CFrame.new(cf.Position.X, cf.Position.Y + 3, cf.Position.Z)
+				end
+			end
+		end
+	end
+	for _, sp in ipairs(PLAZA_SPOTS) do
+		if sp.id == spotId then
+			return CFrame.new(sp.pos)
+		end
+	end
+	return CFrame.new(0.0, 3.0, -7946.0)
+end
+
+-- hitung waypoint adaptif berdasarkan lebar (Size.X) & panjang (Size.Z) area serta garis arah tujuan
+local function getAreaCFrame(areaId, fallbackZ, fromPos, destPos)
+	local center, size = getAreaBounds(areaId, fallbackZ)
+	local halfX = math.max(0, size.X * 0.5 - 6)
+	local halfZ = math.max(0, size.Z * 0.5 - 6)
+	local topY = center.Y + (size.Y * 0.5) + 3
+
+	local wx = center.X
+	local wz = center.Z
+
+	if fromPos and destPos then
+		local dz = destPos.Z - fromPos.Z
+		local t = 0.5
+		if math.abs(dz) > 1 then
+			t = math.clamp((center.Z - fromPos.Z) / dz, 0, 1)
+		end
+		local lineX = fromPos.X + (destPos.X - fromPos.X) * t
+		wx = math.clamp(lineX, center.X - halfX, center.X + halfX)
+
+		-- geser titik Z mengikuti arah gerak dalam batas lebar/panjang area (tidak kaku di tengah)
+		local dirZ = (destPos.Z < fromPos.Z) and -1 or 1
+		wz = math.clamp(center.Z + dirZ * (halfZ * 0.35), center.Z - halfZ, center.Z + halfZ)
+	end
+
+	return CFrame.new(wx, topY, wz)
+end
+
+-- teleport bertahap per area (Meadow -> ... -> Prismatic) dengan waypoint adaptif & realtime
+local function stageTp(targetCf, shouldStopFn, onPauseFn, onStageFn)
+	local hrp = getHrp()
+	if not hrp or not targetCf then return false, false end
+	if shouldStopFn and shouldStopFn() then return false, false end
+
+	local curZ = hrp.Position.Z
+	local destPos = targetCf.Position
+	local destZ = destPos.Z
+	local stages = {}
+
+	if destZ < curZ then
+		-- bergerak maju ke area lebih dalam (-Z): Meadow -> Prismatic
+		for i = 1, #AREAS do
+			local a = AREAS[i]
+			local c, s = getAreaBounds(a.id, a.z)
+			local halfZ = math.max(20, s.Z * 0.5 - 6)
+			if c.Z < (curZ - halfZ) and c.Z > (destZ + halfZ) then
+				table.insert(stages, a)
+			end
+		end
+	elseif destZ > curZ then
+		-- bergerak mundur ke arah base/SafeZone (+Z): Prismatic -> Meadow
+		for i = #AREAS, 1, -1 do
+			local a = AREAS[i]
+			local c, s = getAreaBounds(a.id, a.z)
+			local halfZ = math.max(20, s.Z * 0.5 - 6)
+			if c.Z > (curZ + halfZ) and c.Z < (destZ - halfZ) then
+				table.insert(stages, a)
+			end
+		end
+	end
+
+	for _, a in ipairs(stages) do
+		if shouldStopFn and shouldStopFn() then
+			return false, false
+		end
+		hrp = getHrp()
+		if not hrp then
+			return false, false
+		end
+		if onStageFn then
+			pcall(onStageFn, a.id)
+		end
+		local areaCf = getAreaCFrame(a.id, a.z, hrp.Position, destPos)
+		local okStage, hitRb = validTp(areaCf, shouldStopFn, onPauseFn, true)
+		if hitRb then
+			setTpPad(nil)
+			setCharNoclip(false)
+			return false, true
+		end
+		if not okStage then
+			setTpPad(nil)
+			return false, false
+		end
+
+		-- jeda sebentar setelah sampai di area sebelum lanjut ke area berikutnya (jaga pijakan agar tidak jatuh saat map streaming)
+		local tWait = os.clock()
+		while (os.clock() - tWait) < AREA_STAGE_PAUSE do
+			if shouldStopFn and shouldStopFn() then
+				setTpPad(nil)
+				setCharNoclip(false)
+				return false, false
+			end
+			local curH = getHrp()
+			if curH then
+				setTpPad(curH.Position)
+				curH.AssemblyLinearVelocity = Vector3.zero
+			end
+			task.wait(0.1)
+		end
+	end
+
+	local okFinal, rbFinal = validTp(targetCf, shouldStopFn, onPauseFn, false)
+	setTpPad(nil)
+	setCharNoclip(false)
+	return okFinal, rbFinal
+end
+
+local function forceStopAtDest(dest, holdSec, shouldStopFn, onTickFn)
+	local hrp = getHrp()
+	if not hrp or not hrp.Parent then return false end
+	setTpPad(dest)
+	hrp.Anchored = false
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.CFrame = CFrame.new(dest)
+	local hum = getHum()
+	if hum then
+		pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+	end
+
+	local deadline = os.clock() + (holdSec or 2.0)
+	while os.clock() < deadline do
+		if shouldStopFn and shouldStopFn() then
+			break
+		end
+		hrp = getHrp()
+		if not hrp or not hrp.Parent then
+			break
+		end
+		hrp.Anchored = false
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		if (hrp.Position - dest).Magnitude > 2.5 then
+			hrp.CFrame = CFrame.new(dest)
+		end
+		setTpPad(dest)
+		if onTickFn then
+			pcall(onTickFn)
+		end
+		RunService.Heartbeat:Wait()
+	end
+
+	hrp = getHrp()
+	if hrp and hrp.Parent then
+		hrp.Anchored = false
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		if (hrp.Position - dest).Magnitude > 2.5 then
+			hrp.CFrame = CFrame.new(dest)
+		end
+	end
+	return true
+end
+
+local function tweenRawCf(targetCf, shouldStopFn, speedStuds, holdSec, onTickFn)
+	local hrp = getHrp()
+	if not hrp or not targetCf then
+		setTpPad(nil)
+		setCharNoclip(false)
+		return false
+	end
+	if shouldStopFn and shouldStopFn() then
+		setTpPad(nil)
+		setCharNoclip(false)
+		return false
+	end
+
+	local dest = Vector3.new(targetCf.Position.X, math.max(targetCf.Position.Y + 3, 4), targetCf.Position.Z)
+	local dist = (dest - hrp.Position).Magnitude
+	if dist <= 6 then
+		setCharNoclip(true)
+		if holdSec == nil or holdSec > 0 then
+			forceStopAtDest(dest, holdSec or 0.80, shouldStopFn, onTickFn)
+		else
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(dest)
+		end
+		setTpPad(nil)
+		setCharNoclip(false)
+		return not (shouldStopFn and shouldStopFn())
+	end
+
+	local speedSource = speedStuds or getAdaptiveMoveSpeed
+	setCharNoclip(true)
+	setTpPad(hrp.Position)
+
+	local done = false
+	local aborted = false
+	local prevPos = hrp.Position
+	local prevRem = (dest - prevPos).Magnitude
+
+	local hbConn = RunService.Heartbeat:Connect(function(dt)
+		if done or aborted then return end
+		if shouldStopFn and shouldStopFn() then
+			aborted = true
+			return
+		end
+		local curH = getHrp()
+		if not curH or not curH.Parent then
+			aborted = true
+			return
+		end
+		local curPos = curH.Position
+		local diff = dest - curPos
+		local curRem = diff.Magnitude
+		-- Deteksi jika server menarik balik menjauhi tujuan (> 45 stud mundur)
+		if (curRem - prevRem) > 45 and (curPos - prevPos).Magnitude > 45 then
+			aborted = true
+			return
+		end
+		if curRem <= 3.5 then
+			curH.AssemblyLinearVelocity = Vector3.zero
+			curH.AssemblyAngularVelocity = Vector3.zero
+			curH.CFrame = CFrame.new(dest)
+			setTpPad(dest)
+			done = true
+			return
+		end
+		local liveSpd = (type(speedSource) == "function") and (speedSource() or getAdaptiveMoveSpeed()) or speedSource
+		liveSpd = math.max(12, tonumber(liveSpd) or 16)
+		local stepDist = math.min(curRem, liveSpd * math.clamp(dt, 0.001, 0.08))
+		local nextPos = curPos + diff.Unit * stepDist
+		curH.AssemblyLinearVelocity = Vector3.zero
+		curH.AssemblyAngularVelocity = Vector3.zero
+		curH.CFrame = CFrame.new(nextPos)
+		setTpPad(nextPos)
+		prevPos = nextPos
+		prevRem = (dest - nextPos).Magnitude
+	end)
+
+	while not done and not aborted do
+		if shouldStopFn and shouldStopFn() then
+			aborted = true
+			break
+		end
+		task.wait(0.02)
+	end
+
+	if hbConn then pcall(function() hbConn:Disconnect() end) end
+
+	if aborted or (shouldStopFn and shouldStopFn()) then
+		hrp = getHrp()
+		if hrp and hrp.Parent then
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end
+		setTpPad(nil)
+		setCharNoclip(false)
+		return false
+	end
+
+	-- Paksa berhenti & tahan posisi di tujuan agar tidak tertarik balik (anti-rubberband)
+	if holdSec == nil or holdSec > 0 then
+		forceStopAtDest(dest, holdSec or 2.0, shouldStopFn, onTickFn)
+	else
+		hrp = getHrp()
+		if hrp and hrp.Parent then
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			hrp.CFrame = CFrame.new(dest)
+		end
+	end
+	setTpPad(nil)
+	setCharNoclip(false)
+
+	if shouldStopFn and shouldStopFn() then
+		return false
+	end
+	hrp = getHrp()
+	if not hrp then return false end
+	local diff = hrp.Position - dest
+	local errDist = Vector3.new(diff.X, diff.Y * 0.5, diff.Z).Magnitude
+	return errDist <= 22
+end
+
+local function getRouteWaypoints(curZ, destZ, curPos)
+	local pts = {}
+	local goingOut = destZ < curZ
+	local lastZ = curZ
+	if goingOut and curZ >= -35 and destZ <= -45 and OUTBOUND_ENTRY_POINT then
+		local flatToEntry = curPos and Vector3.new(OUTBOUND_ENTRY_POINT.X - curPos.X, 0, OUTBOUND_ENTRY_POINT.Z - curPos.Z).Magnitude or 999
+		if flatToEntry > 12 then
+			pts[#pts + 1] = CFrame.new(OUTBOUND_ENTRY_POINT.X, math.max(OUTBOUND_ENTRY_POINT.Y, 6), OUTBOUND_ENTRY_POINT.Z)
+			lastZ = OUTBOUND_ENTRY_POINT.Z
+		end
+	end
+	local refZ = (goingOut and #pts > 0) and lastZ or curZ
+	local srcList = goingOut and OUTBOUND_PATH or (#RETURN_PATH > 0 and RETURN_PATH or OUTBOUND_PATH)
+	local step = (goingOut or #RETURN_PATH > 0) and 1 or -1
+	local startIdx = step == 1 and 1 or #srcList
+	local endIdx = step == 1 and #srcList or 1
+	for i = startIdx, endIdx, step do
+		local p = srcList[i]
+		local inRange = goingOut and (p.Z < refZ - 60 and p.Z > destZ + 60) or (p.Z > curZ + 60 and p.Z < destZ - 60)
+		local monotonic = goingOut and (p.Z < lastZ) or (not goingOut and p.Z > lastZ)
+		if inRange and monotonic and math.abs(p.Z - lastZ) >= 320 then
+			pts[#pts + 1] = CFrame.new(p.X, math.max(p.Y, 6), p.Z)
+			lastZ = p.Z
+		end
+	end
+	return pts
+end
+
+local function tweenToCf(targetCf, shouldStopFn, speedStuds, holdSec, onTickFn, stagePauseSec, maxSegStuds)
+	local hrp = getHrp()
+	if not hrp or not targetCf then
+		setTpPad(nil)
+		setCharNoclip(false)
+		return false
+	end
+	if shouldStopFn and shouldStopFn() then
+		setTpPad(nil)
+		setCharNoclip(false)
+		return false
+	end
+
+	local curZ = hrp.Position.Z
+	local destPos = targetCf.Position
+	local destZ = destPos.Z
+	local stages = {}
+
+	if destZ < curZ then
+		for i = 1, #AREAS do
+			local a = AREAS[i]
+			local c, s = getAreaBounds(a.id, a.z)
+			local halfZ = math.max(20, s.Z * 0.5 - 6)
+			if c.Z < (curZ - halfZ) and c.Z > (destZ + halfZ) then
+				table.insert(stages, a)
+			end
+		end
+	elseif destZ > curZ then
+		for i = #AREAS, 1, -1 do
+			local a = AREAS[i]
+			local c, s = getAreaBounds(a.id, a.z)
+			local halfZ = math.max(20, s.Z * 0.5 - 6)
+			if c.Z > (curZ + halfZ) and c.Z < (destZ - halfZ) then
+				table.insert(stages, a)
+			end
+		end
+	end
+
+	local effSpeed = speedStuds or getAdaptiveMoveSpeed
+	local initSpd = (type(effSpeed) == "function") and (effSpeed() or getAdaptiveMoveSpeed()) or effSpeed
+	local stagePause = (stagePauseSec ~= nil) and stagePauseSec or AREA_STAGE_PAUSE
+	local MAX_SEG_STUDS = maxSegStuds or math.clamp(math.floor((tonumber(initSpd) or 115) * 2.2), 260, 595)
+	if stagePauseSec ~= nil and stagePauseSec <= 0 and not maxSegStuds and not USE_CUSTOM_ROUTE then
+		return tweenRawCf(targetCf, shouldStopFn, effSpeed, holdSec, onTickFn)
+	end
+	local function tweenSegment(segCf, finalHold, tickFn)
+		local curH = getHrp()
+		if not curH then return false end
+		local startPos = curH.Position
+		local endPos = segCf.Position
+		local flatDist = Vector3.new(endPos.X - startPos.X, 0, endPos.Z - startPos.Z).Magnitude
+		if flatDist > MAX_SEG_STUDS then
+			local steps = math.ceil(flatDist / MAX_SEG_STUDS)
+			for k = 1, steps - 1 do
+				if shouldStopFn and shouldStopFn() then
+					setTpPad(nil)
+					setCharNoclip(false)
+					return false
+				end
+				local midPos = startPos:Lerp(endPos, k / steps)
+				local midCf = CFrame.new(midPos.X, endPos.Y, midPos.Z)
+				local okMid = tweenRawCf(midCf, shouldStopFn, effSpeed, stagePause)
+				if not okMid then
+					return false
+				end
+			end
+		end
+		return tweenRawCf(segCf, shouldStopFn, effSpeed, finalHold, tickFn)
+	end
+
+	if not maxSegStuds then
+		local needRoute = USE_CUSTOM_ROUTE and (math.abs(destZ - curZ) > 220 or (destZ < curZ and curZ >= -35 and destZ <= -45))
+		local routePts = needRoute and getRouteWaypoints(curZ, destZ, hrp.Position) or {}
+		if #routePts > 0 then
+			for _, rCf in ipairs(routePts) do
+				if shouldStopFn and shouldStopFn() then
+					setTpPad(nil)
+					setCharNoclip(false)
+					return false
+				end
+				local okR = tweenSegment(rCf, 0)
+				if not okR then
+					return false
+				end
+			end
+		else
+			for _, a in ipairs(stages) do
+				if shouldStopFn and shouldStopFn() then
+					setTpPad(nil)
+					setCharNoclip(false)
+					return false
+				end
+				hrp = getHrp()
+				if not hrp then
+					setTpPad(nil)
+					setCharNoclip(false)
+					return false
+				end
+				local areaCf = getAreaCFrame(a.id, a.z, hrp.Position, destPos)
+				local okStage = tweenSegment(areaCf, stagePause)
+				if not okStage then
+					return false
+				end
+			end
+		end
+	end
+
+	return tweenSegment(targetCf, holdSec, onTickFn)
+end
+
+local function isPickUpPrompt(prompt)
+	if not prompt or not prompt:IsA("ProximityPrompt") then return false end
+	local eggPromptAttr = prompt:GetAttribute("EggPrompt")
+	if eggPromptAttr ~= nil then
+		local ep = string.lower(tostring(eggPromptAttr))
+		if ep == "pickup" or ep == "steal" or ep == "grab" or ep == "take" or ep == "hold" then
+			return true
+		end
+		if ep == "hatch" or ep == "skip" or ep == "grow" or ep == "buy" or ep == "sell" then
+			return false
+		end
+	end
+	local actTxt = string.lower(tostring(prompt.ActionText or ""))
+	if string.find(actTxt, "hatch", 1, true)
+		or string.find(actTxt, "tetas", 1, true)
+		or string.find(actTxt, "skip", 1, true)
+		or string.find(actTxt, "lewati", 1, true)
+		or string.find(actTxt, "grow", 1, true)
+		or string.find(actTxt, "tumbuh", 1, true)
+		or string.find(actTxt, "menu", 1, true)
+		or string.find(actTxt, "buy", 1, true)
+		or string.find(actTxt, "beli", 1, true)
+		or string.find(actTxt, "sell", 1, true)
+		or string.find(actTxt, "jual", 1, true)
+		or string.find(actTxt, "equip", 1, true)
+		or string.find(actTxt, "open", 1, true)
+		or string.find(actTxt, "buka", 1, true) then
+		return false
+	end
+	if string.find(actTxt, "pick", 1, true)
+		or string.find(actTxt, "hold", 1, true)
+		or string.find(actTxt, "steal", 1, true)
+		or string.find(actTxt, "grab", 1, true)
+		or string.find(actTxt, "take", 1, true)
+		or string.find(actTxt, "collect", 1, true)
+		or string.find(actTxt, "ambil", 1, true)
+		or string.find(actTxt, "angkat", 1, true)
+		or string.find(actTxt, "curi", 1, true)
+		or string.find(actTxt, "pungut", 1, true)
+		or string.find(actTxt, "bawa", 1, true) then
+		return true
+	end
+	-- Jika berada langsung di folder DroppedPets dan bukan aksi terlarang
+	local p = prompt.Parent
+	while p and p ~= workspace do
+		if p.Name == "DroppedPets" then
+			return true
+		end
+		p = p.Parent
+	end
+	return false
+end
+
+local function triggerPrompt(prompt)
+	if not prompt or not prompt.Parent then return false end
+	if type(fireproximityprompt) == "function" then
+		local ok = pcall(fireproximityprompt, prompt)
+		if ok then return true end
+	end
+	pcall(function()
+		prompt:InputHoldBegin()
+		task.wait((prompt.HoldDuration or 0) + 0.08)
+		prompt:InputHoldEnd()
+	end)
+	return true
+end
+
+local function resolveZoneFromZ(zPos)
+	local bestId = AREAS[1].id
+	local bestDist = math.huge
+	for _, a in ipairs(AREAS) do
+		local d = math.abs(zPos - a.z)
+		if d < bestDist then
+			bestDist = d
+			bestId = a.id
+		end
+	end
+	return bestId
+end
+
+local SUFFIX_MULT = {
+	k = 1e3,
+	m = 1e6,
+	b = 1e9,
+	t = 1e12,
+	qa = 1e15,
+	qi = 1e18,
+	sx = 1e21,
+	sp = 1e24,
+	oc = 1e27,
+	no = 1e30,
+	dc = 1e33
+}
+
+local function stripRichText(str)
+	local s = tostring(str or "")
+	s = string.gsub(s, "<[^>]+>", "")
+	s = string.gsub(s, "^%s*(.-)%s*$", "%1")
+	return s
+end
+
+local function parseCompactNumber(raw)
+	if type(raw) == "number" then
+		return raw
+	end
+	local s = stripRichText(raw)
+	if s == "" then return nil end
+	s = string.gsub(s, ",", "")
+	local numStr, suf = string.match(s, "([%d]+%.?[%d]*)%s*([a-zA-Z]*)")
+	if not numStr then
+		numStr, suf = string.match(s, "(%.%d+)%s*([a-zA-Z]*)")
+	end
+	local n = tonumber(numStr)
+	if not n then return nil end
+	if suf and suf ~= "" then
+		local mult = SUFFIX_MULT[string.lower(suf)]
+		if mult then
+			n = n * mult
+		end
+	end
+	return n
+end
+
+local function getEggInfo(eggModel)
+	local info = {
+		name = eggModel.Name,
+		petId = "",
+		rarity = "",
+		rarities = {},
+		income = 0,
+		hp = tonumber(eggModel:GetAttribute("HP")),
+		zone = "",
+		state = tostring(eggModel:GetAttribute("State") or ""),
+		isHatched = false
+	}
+
+	local function addRarityTag(r)
+		local clean = stripRichText(r)
+		if clean == "" then return end
+		if info.rarity == "" then
+			info.rarity = clean
+		end
+		info.rarities[string.lower(clean)] = true
+	end
+
+	local attrRarity = eggModel:GetAttribute("Rarity")
+	local attrNightRarity = eggModel:GetAttribute("NightRarity")
+	local attrTier = eggModel:GetAttribute("Tier")
+	local attrZone = eggModel:GetAttribute("ZoneId") or eggModel:GetAttribute("Zone") or eggModel:GetAttribute("Area")
+	local attrPetId = eggModel:GetAttribute("PetId")
+	local attrEggType = eggModel:GetAttribute("EggType")
+	local attrPetIncome = eggModel:GetAttribute("PetIncome")
+
+	info.isHatched = (info.state == "Hatched") or (attrPetId ~= nil) or (attrPetIncome ~= nil)
+
+	if type(attrZone) == "string" and attrZone ~= "" then
+		info.zone = stripRichText(attrZone)
+	else
+		local cfZone = findCFrame(eggModel)
+		if cfZone then
+			info.zone = resolveZoneFromZ(cfZone.Position.Z)
+		end
+	end
+
+	if type(attrRarity) == "string" and attrRarity ~= "" then
+		addRarityTag(attrRarity)
+	end
+	if type(attrNightRarity) == "string" and attrNightRarity ~= "" then
+		addRarityTag(attrNightRarity)
+	end
+	if info.rarity == "" and type(attrTier) == "string" and attrTier ~= "" and not info.isHatched then
+		addRarityTag(attrTier)
+	end
+
+	local attrVariant = eggModel:GetAttribute("Variant") or eggModel:GetAttribute("PetVariant") or eggModel:GetAttribute("Mutation")
+	if type(attrVariant) == "string" and attrVariant ~= "" then
+		info.name = info.name .. " " .. stripRichText(attrVariant)
+	end
+
+	if attrPetIncome ~= nil then
+		local n = parseCompactNumber(attrPetIncome)
+		if n and n > info.income then info.income = n end
+	end
+
+	if type(attrPetId) == "string" and attrPetId ~= "" then
+		info.petId = stripRichText(attrPetId)
+		info.name = info.name .. " " .. info.petId
+	end
+	if type(attrEggType) == "string" and attrEggType ~= "" then
+		info.name = info.name .. " " .. stripRichText(attrEggType)
+	end
+
+	for _, desc in ipairs(eggModel:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") then
+			local objTxt = stripRichText(desc.ObjectText)
+			if objTxt ~= "" then
+				info.name = info.name .. " " .. objTxt
+			end
+		elseif desc:IsA("TextLabel") then
+			local txt = stripRichText(desc.Text)
+			local lname = string.lower(desc.Name)
+			if (string.find(lname, "rarity", 1, true) or string.find(lname, "tier", 1, true)) and txt ~= "" then
+				addRarityTag(txt)
+			elseif string.find(lname, "petincome", 1, true)
+				or string.find(lname, "income", 1, true)
+				or string.find(lname, "cps", 1, true)
+				or string.find(txt, "/s", 1, true) then
+				local n = parseCompactNumber(txt)
+				if n and n > info.income then info.income = n end
+			elseif txt ~= "" and string.len(txt) < 40 then
+				info.name = info.name .. " " .. txt
+			end
+		elseif desc:IsA("StringValue") or desc:IsA("NumberValue") or desc:IsA("IntValue") then
+			local lname = string.lower(desc.Name)
+			local val = desc.Value
+			if (lname == "rarity" or lname == "nightrarity" or lname == "tier") and type(val) == "string" and val ~= "" then
+				addRarityTag(val)
+			elseif (lname == "zoneid" or lname == "zone" or lname == "area") and type(val) == "string" and val ~= "" then
+				if info.zone == "" then info.zone = stripRichText(val) end
+			elseif lname == "petincome" or lname == "income" or lname == "cps" then
+				local n = parseCompactNumber(val)
+				if n and n > info.income then info.income = n end
+			elseif (lname == "petid" or lname == "eggtype" or lname == "species" or lname == "petname") and type(val) == "string" and val ~= "" then
+				info.name = info.name .. " " .. stripRichText(val)
+			end
+		end
+	end
+
+	if info.zone == "" then
+		local cf = findCFrame(eggModel)
+		if cf then
+			info.zone = resolveZoneFromZ(cf.Position.Z)
+		end
+	end
+
+	return info
+end
+
+local function eggAlive(e)
+	if not e or not e.Parent then return false end
+	if e:GetAttribute("EggType") == nil then return false end
+	if (tonumber(e:GetAttribute("HP")) or 0) <= 0 then return false end
+	return e:GetAttribute("State") ~= "Empty"
+end
+
+local function getHotbarSlot1Name()
+	local pgui = plr:FindFirstChild("PlayerGui")
+	local hb = pgui and pgui:FindFirstChild("Hotbar")
+	local holder = hb and hb:FindFirstChild("Holder")
+	local slot1 = holder and holder:FindFirstChild("Slot1")
+	local lbl = slot1 and slot1:FindFirstChild("Label")
+	local txt = (lbl and lbl:IsA("TextLabel")) and lbl.Text or ""
+	txt = txt:gsub("<[^>]+>", "")
+	return slot1, txt
+end
+
+local function isBatOrNonSword(toolOrName)
+	if typeof(toolOrName) == "Instance" then
+		if toolOrName:GetAttribute("SwordId") ~= nil then return false end
+		if toolOrName:GetAttribute("BatId") ~= nil then return true end
+		toolOrName = toolOrName.Name
+	end
+	local ln = string.lower(tostring(toolOrName or ""))
+	return string.find(ln, "bat", 1, true) ~= nil or string.find(ln, "kelelawar", 1, true) ~= nil
+end
+
+local function getWeapon()
+	local _, slot1Name = getHotbarSlot1Name()
+	local slotLow = string.lower(slot1Name or "")
+	local candidates = {}
+	local ch = plr.Character
+	if ch then
+		for _, t in ipairs(ch:GetChildren()) do
+			if t:IsA("Tool") then candidates[#candidates + 1] = t end
+		end
+	end
+	local bp = plr:FindFirstChild("Backpack")
+	if bp then
+		for _, t in ipairs(bp:GetChildren()) do
+			if t:IsA("Tool") then candidates[#candidates + 1] = t end
+		end
+	end
+
+	-- Prioritas 1: cocok persis / substring dengan nama di Hotbar Slot 1
+	if slotLow ~= "" then
+		for _, t in ipairs(candidates) do
+			local ln = string.lower(t.Name)
+			if (ln == slotLow or string.find(ln, slotLow, 1, true)) and not isBatOrNonSword(t) then
+				return t
+			end
+		end
+	end
+
+	-- Prioritas 2: tool yang memiliki atribut SwordId (pedang asli dari game)
+	for _, t in ipairs(candidates) do
+		if t:GetAttribute("SwordId") ~= nil and t:GetAttribute("BatId") == nil then
+			return t
+		end
+	end
+
+	-- Prioritas 3: senjata pedang/scythe/blade berdasarkan nama, bukan bat/kelelawar
+	local swordWords = {"sword", "pedang", "scythe", "blade", "reaper", "edge", "eternal", "achnologial", "seraphim", "sabit"}
+	for _, t in ipairs(candidates) do
+		local ln = string.lower(t.Name)
+		if not isBatOrNonSword(t) then
+			for _, kw in ipairs(swordWords) do
+				if string.find(ln, kw, 1, true) then
+					return t
+				end
+			end
+		end
+	end
+
+	-- Prioritas 4: tool apapun selain bat/kelelawar & pet/egg
+	for _, t in ipairs(candidates) do
+		if not isBatOrNonSword(t) and t:GetAttribute("PetUid") == nil and t:GetAttribute("EggType") == nil then
+			return t
+		end
+	end
+
+	return candidates[1]
+end
+
+local function muteClickAndUiSfx()
+	local SoundService = game:GetService("SoundService")
+	local function isUiClickSound(snd)
+		if not snd or not snd:IsA("Sound") then return false end
+		local ln = string.lower(snd.Name)
+		local lp = snd.Parent and string.lower(snd.Parent.Name) or ""
+		if string.find(ln, "music", 1, true) or string.find(ln, "bgm", 1, true) or string.find(ln, "ambien", 1, true) then
+			return false
+		end
+		if snd:FindFirstAncestorOfClass("PlayerGui") then
+			return true
+		end
+		return string.find(ln, "click", 1, true) ~= nil
+			or string.find(ln, "tap", 1, true) ~= nil
+			or string.find(ln, "hover", 1, true) ~= nil
+			or string.find(ln, "equip", 1, true) ~= nil
+			or string.find(ln, "button", 1, true) ~= nil
+			or string.find(ln, "pop", 1, true) ~= nil
+			or string.find(ln, "ui", 1, true) ~= nil
+			or string.find(lp, "ui", 1, true) ~= nil
+			or string.find(lp, "sfx", 1, true) ~= nil
+	end
+	local function silenceIfUi(inst)
+		if isUiClickSound(inst) then
+			pcall(function() inst.Volume = 0 end)
+		end
+	end
+	pcall(function()
+		for _, d in ipairs(SoundService:GetDescendants()) do silenceIfUi(d) end
+		SoundService.DescendantAdded:Connect(silenceIfUi)
+	end)
+	local pgui = plr:FindFirstChild("PlayerGui")
+	if pgui then
+		for _, d in ipairs(pgui:GetDescendants()) do silenceIfUi(d) end
+		pgui.DescendantAdded:Connect(silenceIfUi)
+	end
+end
+
+local function openHub(licenseInfo)
+	task.spawn(muteClickAndUiSfx)
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "VeronSlayEggHub"
+	sg.ResetOnSpawn = false
+	sg.DisplayOrder = 9999
+	sg.Parent = uiParent
+
+	local win = Instance.new("Frame")
+	win.AnchorPoint = Vector2.new(0.5, 0.5)
+	win.Position = UDim2.fromScale(0.5, 0.5)
+	win.Size = UDim2.fromOffset(470, 290)
+	win.BackgroundColor3 = pal.backdrop
+	win.BorderSizePixel = 0
+	win.ClipsDescendants = true
+	win.Parent = sg
+	round(win, 10)
+	stroke(win, pal.outerBorder, 1.6)
+
+	local function updateAdaptiveWinSize()
+		local cam = workspace.CurrentCamera
+		local vp = cam and cam.ViewportSize or Vector2.new(844, 390)
+		local targetW = math.clamp(math.floor(vp.X * 0.64), 330, 540)
+		local targetH = math.clamp(math.floor(vp.Y * 0.78), 240, 325)
+		if vp.X < 480 then
+			targetW = math.max(300, math.floor(vp.X * 0.92))
+		end
+		win.Size = UDim2.fromOffset(targetW, targetH)
+	end
+	updateAdaptiveWinSize()
+	local camConn = nil
+	if workspace.CurrentCamera then
+		camConn = workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateAdaptiveWinSize)
+	end
+
+	if bgAsset ~= "" then
+		local bgImg = Instance.new("ImageLabel")
+		bgImg.Size = UDim2.fromScale(1, 1)
+		bgImg.BackgroundTransparency = 1
+		bgImg.Image = bgAsset
+		bgImg.ImageTransparency = 0.22
+		bgImg.ScaleType = Enum.ScaleType.Crop
+		bgImg.ZIndex = 1
+		bgImg.Parent = win
+		round(bgImg, 10)
+	end
+
+	local bgOverlay = Instance.new("Frame")
+	bgOverlay.Size = UDim2.fromScale(1, 1)
+	bgOverlay.BackgroundColor3 = Color3.fromRGB(4, 4, 6)
+	bgOverlay.BackgroundTransparency = bgAsset ~= "" and 0.42 or 0
+	bgOverlay.BorderSizePixel = 0
+	bgOverlay.ZIndex = 2
+	bgOverlay.Parent = win
+	round(bgOverlay, 10)
+
+	local header = Instance.new("Frame")
+	header.Position = UDim2.fromOffset(10, 6)
+	header.Size = UDim2.new(1, -18, 0, 34)
+	header.BackgroundTransparency = 1
+	header.ZIndex = 7
+	header.Parent = win
+	dragify(win, header)
+
+	local hLogo = makeVMark(header, 26, 0, 4, 8, true)
+	round(hLogo, 6)
+	hLogo.ClipsDescendants = true
+
+	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Position = UDim2.fromOffset(30, 1)
+	titleLbl.Size = UDim2.new(1, -150, 0, 17)
+	titleLbl.BackgroundTransparency = 1
+	titleLbl.Text = "Veron Hub • Slay Steal an Egg"
+	titleLbl.Font = Enum.Font.GothamBold
+	titleLbl.TextSize = 12.5
+	titleLbl.TextColor3 = pal.text
+	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+	titleLbl.ZIndex = 8
+	titleLbl.Parent = header
+
+	local subLbl = Instance.new("TextLabel")
+	subLbl.Position = UDim2.fromOffset(30, 18)
+	subLbl.Size = UDim2.new(1, -150, 0, 14)
+	subLbl.BackgroundTransparency = 1
+	subLbl.Text = (licenseInfo.plan or "ACTIVE") .. " • " .. (licenseInfo.remainingText or "")
+	subLbl.Font = Enum.Font.GothamMedium
+	subLbl.TextSize = 9.5
+	subLbl.TextColor3 = pal.muted
+	subLbl.TextXAlignment = Enum.TextXAlignment.Left
+	subLbl.ZIndex = 8
+	subLbl.Parent = header
+
+	local minBtn = Instance.new("TextButton")
+	minBtn.AnchorPoint = Vector2.new(1, 0.5)
+	minBtn.Position = UDim2.new(1, -28, 0.5, 0)
+	minBtn.Size = UDim2.fromOffset(24, 24)
+	minBtn.BackgroundColor3 = pal.row
+	minBtn.BorderSizePixel = 0
+	minBtn.Text = "-"
+	minBtn.Font = Enum.Font.GothamBold
+	minBtn.TextSize = 14
+	minBtn.TextColor3 = pal.muted
+	minBtn.ZIndex = 9
+	minBtn.Parent = header
+	round(minBtn, 6)
+	stroke(minBtn, pal.border, 1)
+
+	local closeBtn = Instance.new("TextButton")
+	closeBtn.AnchorPoint = Vector2.new(1, 0.5)
+	closeBtn.Position = UDim2.new(1, 0, 0.5, 0)
+	closeBtn.Size = UDim2.fromOffset(24, 24)
+	closeBtn.BackgroundColor3 = pal.row
+	closeBtn.BorderSizePixel = 0
+	closeBtn.Text = "×"
+	closeBtn.Font = Enum.Font.GothamBold
+	closeBtn.TextSize = 13
+	closeBtn.TextColor3 = pal.muted
+	closeBtn.ZIndex = 9
+	closeBtn.Parent = header
+	round(closeBtn, 6)
+	stroke(closeBtn, pal.border, 1)
+
+	-- tombol mini saat di-minimize
+	local miniBtn = Instance.new("TextButton")
+	miniBtn.Size = UDim2.fromOffset(46, 46)
+	miniBtn.Position = UDim2.new(0, 16, 0.5, -23)
+	miniBtn.BackgroundColor3 = pal.backdrop
+	miniBtn.BorderSizePixel = 0
+	miniBtn.Text = ""
+	miniBtn.Visible = false
+	miniBtn.ClipsDescendants = true
+	miniBtn.ZIndex = 20
+	miniBtn.Parent = sg
+	round(miniBtn, 10)
+	stroke(miniBtn, pal.outerBorder, 1.6)
+	local mLogo = makeVMark(miniBtn, 46, 0, 0, 21, true)
+	round(mLogo, 10)
+	mLogo.ClipsDescendants = true
+	dragify(miniBtn, miniBtn)
+
+	minBtn.MouseButton1Click:Connect(function()
+		win.Visible = false
+		miniBtn.Visible = true
+	end)
+	miniBtn.MouseButton1Click:Connect(function()
+		miniBtn.Visible = false
+		win.Visible = true
+	end)
+
+	local body = Instance.new("Frame")
+	body.Position = UDim2.fromOffset(10, 44)
+	body.Size = UDim2.new(1, -20, 1, -72)
+	body.BackgroundTransparency = 1
+	body.ZIndex = 6
+	body.Parent = win
+
+	local sidebar = Instance.new("Frame")
+	sidebar.Size = UDim2.new(0, 88, 1, 0)
+	sidebar.BackgroundColor3 = pal.panel
+	sidebar.BackgroundTransparency = bgAsset ~= "" and 0.28 or 0.08
+	sidebar.BorderSizePixel = 0
+	sidebar.ZIndex = 7
+	sidebar.Parent = body
+	round(sidebar, 8)
+	stroke(sidebar, pal.border, 1)
+
+	local sideLay = Instance.new("UIListLayout")
+	sideLay.Padding = UDim.new(0, 5)
+	sideLay.Parent = sidebar
+
+	local sidePad = Instance.new("UIPadding")
+	sidePad.PaddingTop = UDim.new(0, 6)
+	sidePad.PaddingLeft = UDim.new(0, 6)
+	sidePad.PaddingRight = UDim.new(0, 6)
+	sidePad.Parent = sidebar
+
+	local contentPanel = Instance.new("Frame")
+	contentPanel.Position = UDim2.fromOffset(94, 0)
+	contentPanel.Size = UDim2.new(1, -94, 1, 0)
+	contentPanel.BackgroundColor3 = pal.panel
+	contentPanel.BackgroundTransparency = bgAsset ~= "" and 0.28 or 0.08
+	contentPanel.BorderSizePixel = 0
+	contentPanel.ZIndex = 7
+	contentPanel.Parent = body
+	round(contentPanel, 8)
+	stroke(contentPanel, pal.border, 1)
+
+	local statusBar = Instance.new("Frame")
+	statusBar.Position = UDim2.new(0, 10, 1, -24)
+	statusBar.Size = UDim2.new(1, -20, 0, 18)
+	statusBar.BackgroundTransparency = 1
+	statusBar.ZIndex = 7
+	statusBar.Parent = win
+
+	local statusLbl = Instance.new("TextLabel")
+	statusLbl.Size = UDim2.fromScale(1, 1)
+	statusLbl.BackgroundTransparency = 1
+	statusLbl.Text = "Ready • Tween Mode"
+	statusLbl.Font = Enum.Font.GothamMedium
+	statusLbl.TextSize = 10
+	statusLbl.TextColor3 = pal.muted
+	statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+	statusLbl.ZIndex = 8
+	statusLbl.Parent = statusBar
+
+	local pages = {}
+	local navItems = {}
+
+	local function makeCategory(label, idx, useScroll)
+		local navBtn = Instance.new("TextButton")
+		navBtn.Size = UDim2.new(1, 0, 0, 32)
+		navBtn.BackgroundColor3 = pal.row
+		navBtn.BorderSizePixel = 0
+		navBtn.Text = ""
+		navBtn.ZIndex = 8
+		navBtn.Parent = sidebar
+		round(navBtn, 7)
+		local st = stroke(navBtn, pal.border, 1)
+
+		local activeBar = Instance.new("Frame")
+		activeBar.Position = UDim2.fromOffset(4, 6)
+		activeBar.Size = UDim2.fromOffset(3, 20)
+		activeBar.BackgroundColor3 = pal.accentBright
+		activeBar.BorderSizePixel = 0
+		activeBar.Visible = false
+		activeBar.ZIndex = 9
+		activeBar.Parent = navBtn
+		round(activeBar, 2)
+
+		local txt = Instance.new("TextLabel")
+		txt.Position = UDim2.fromOffset(11, 0)
+		txt.Size = UDim2.new(1, -14, 1, 0)
+		txt.BackgroundTransparency = 1
+		txt.Text = label
+		txt.Font = Enum.Font.GothamBold
+		txt.TextSize = 11
+		txt.TextColor3 = pal.muted
+		txt.TextXAlignment = Enum.TextXAlignment.Left
+		txt.ZIndex = 9
+		txt.Parent = navBtn
+
+		local page
+		if useScroll then
+			page = Instance.new("ScrollingFrame")
+			page.ScrollBarThickness = 3
+			page.ScrollBarImageColor3 = pal.accent
+			page.CanvasSize = UDim2.fromOffset(0, 0)
+			local lay = Instance.new("UIListLayout")
+			lay.Padding = UDim.new(0, 5)
+			lay.Parent = page
+			lay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+				page.CanvasSize = UDim2.fromOffset(0, lay.AbsoluteContentSize.Y + 6)
+			end)
+		else
+			page = Instance.new("Frame")
+		end
+
+		page.Name = "Page_" .. idx
+		page.Position = UDim2.fromOffset(6, 6)
+		page.Size = UDim2.new(1, -12, 1, -12)
+		page.BackgroundTransparency = 1
+		page.Visible = false
+		page.ZIndex = 7
+		page.Parent = contentPanel
+
+		pages[idx] = page
+		navItems[idx] = {
+			btn = navBtn,
+			stroke = st,
+			bar = activeBar,
+			txt = txt,
+			label = label
+		}
+		return page
+	end
+
+	local slayPage = makeCategory("Slay", 1, true)
+	local filterPage = makeCategory("Filter", 2, false)
+	local sellPage = makeCategory("Sell", 3, false)
+	local petPage = makeCategory("Pet", 4, true)
+
+	local function selectCategory(idx)
+		for i, p in ipairs(pages) do
+			p.Visible = (i == idx)
+			local item = navItems[i]
+			local active = (i == idx)
+			item.bar.Visible = active
+			item.btn.BackgroundColor3 = active and pal.rowHover or pal.row
+			item.stroke.Color = active and pal.accent or pal.border
+			item.txt.TextColor3 = active and pal.text or pal.muted
+		end
+		statusLbl.Text = navItems[idx].label .. " Features"
+	end
+
+	for i, item in ipairs(navItems) do
+		item.btn.MouseButton1Click:Connect(function()
+			selectCategory(i)
+		end)
+	end
+
+	-- state fitur & filter
+	local act = {
+		autoSteal = false,
+		stealByIndex = false,
+		autoBreak = false,
+		shellMagnet = false,
+		autoSell = false,
+		autoEquipBest = false,
+		autoFuse = false,
+		autoPlaceEgg = false,
+		autoTreadmill = false,
+		hideUsername = false
+	}
+
+	local selectedAreas = {}
+	for _, a in ipairs(AREAS) do
+		selectedAreas[a.id] = false
+	end
+
+	local selectedRarities = {}
+	for _, r in ipairs(RARITIES) do
+		selectedRarities[r] = false
+	end
+
+	local filterState = {
+		minIncome = 0,
+		petName = ""
+	}
+
+	local sellRarities = {}
+	for _, r in ipairs(RARITIES) do
+		sellRarities[r] = false
+	end
+
+	local sellState = {
+		maxIncome = 0,
+		petName = ""
+	}
+
+	local stealBusy = false
+	local breakTweenActive = false
+	local rubberbandPausedUntil = 0
+	local breakSession = 0
+	local areaTpToken = 0
+
+	local function makeItemCard(parentPage, labelText)
+		local card = Instance.new("Frame")
+		card.Size = UDim2.new(1, 0, 0, 32)
+		card.BackgroundColor3 = pal.row
+		card.BorderSizePixel = 0
+		card.ZIndex = 8
+		card.Parent = parentPage
+		round(card, 7)
+		local st = stroke(card, pal.border, 1)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Position = UDim2.fromOffset(10, 0)
+		lbl.Size = UDim2.new(1, -86, 1, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = labelText
+		lbl.Font = Enum.Font.GothamMedium
+		lbl.TextSize = 11
+		lbl.TextColor3 = pal.text
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.ZIndex = 9
+		lbl.Parent = card
+		return card, st, lbl
+	end
+
+	local function addToggle(parentPage, labelText, key, cb)
+		local card, cStroke = makeItemCard(parentPage, labelText)
+		local sw = Instance.new("TextButton")
+		sw.AnchorPoint = Vector2.new(1, 0.5)
+		sw.Position = UDim2.new(1, -6, 0.5, 0)
+		sw.Size = UDim2.fromOffset(48, 20)
+		sw.BackgroundColor3 = pal.offSw
+		sw.BorderSizePixel = 0
+		sw.Text = ""
+		sw.ZIndex = 9
+		sw.Parent = card
+		round(sw, 99)
+		local swStroke = stroke(sw, pal.border, 1)
+
+		local knob = Instance.new("Frame")
+		knob.AnchorPoint = Vector2.new(0, 0.5)
+		knob.Position = UDim2.fromOffset(3, 10)
+		knob.Size = UDim2.fromOffset(14, 14)
+		knob.BackgroundColor3 = pal.muted
+		knob.BorderSizePixel = 0
+		knob.ZIndex = 10
+		knob.Parent = sw
+		round(knob, 99)
+
+		local tag = Instance.new("TextLabel")
+		tag.Position = UDim2.fromOffset(19, 0)
+		tag.Size = UDim2.new(1, -21, 1, 0)
+		tag.BackgroundTransparency = 1
+		tag.Text = "OFF"
+		tag.Font = Enum.Font.GothamBold
+		tag.TextSize = 9
+		tag.TextColor3 = pal.muted
+		tag.ZIndex = 10
+		tag.Parent = sw
+
+		local function setVisual(on)
+			if on then
+				sw.BackgroundColor3 = pal.accent
+				swStroke.Color = pal.accentBright
+				cStroke.Color = pal.accent
+				knob.Position = UDim2.new(1, -17, 0.5, 0)
+				knob.BackgroundColor3 = Color3.new(1, 1, 1)
+				tag.Position = UDim2.fromOffset(4, 0)
+				tag.Text = "ON"
+				tag.TextColor3 = Color3.new(1, 1, 1)
+			else
+				sw.BackgroundColor3 = pal.offSw
+				swStroke.Color = pal.border
+				cStroke.Color = pal.border
+				knob.Position = UDim2.fromOffset(3, 10)
+				knob.BackgroundColor3 = pal.muted
+				tag.Position = UDim2.fromOffset(19, 0)
+				tag.Text = "OFF"
+				tag.TextColor3 = pal.muted
+			end
+		end
+
+		sw.MouseButton1Click:Connect(function()
+			act[key] = not act[key]
+			setVisual(act[key])
+			if cb then cb(act[key]) end
+		end)
+
+		return setVisual
+	end
+
+	local function addInfoRow(parentPage, leftText, rightText)
+		local card = Instance.new("Frame")
+		card.Size = UDim2.new(1, 0, 0, 28)
+		card.BackgroundColor3 = pal.inputBg
+		card.BorderSizePixel = 0
+		card.ZIndex = 8
+		card.Parent = parentPage
+		round(card, 7)
+		stroke(card, pal.border, 1)
+
+		local l = Instance.new("TextLabel")
+		l.Position = UDim2.fromOffset(10, 0)
+		l.Size = UDim2.new(0.55, -10, 1, 0)
+		l.BackgroundTransparency = 1
+		l.Text = leftText
+		l.Font = Enum.Font.GothamMedium
+		l.TextSize = 10
+		l.TextColor3 = pal.muted
+		l.TextXAlignment = Enum.TextXAlignment.Left
+		l.ZIndex = 9
+		l.Parent = card
+
+		local r = Instance.new("TextLabel")
+		r.Position = UDim2.new(0.55, 0, 0, 0)
+		r.Size = UDim2.new(0.45, -10, 1, 0)
+		r.BackgroundTransparency = 1
+		r.Text = rightText
+		r.Font = Enum.Font.GothamBold
+		r.TextSize = 10
+		r.TextColor3 = pal.accentBright
+		r.TextXAlignment = Enum.TextXAlignment.Right
+		r.ZIndex = 9
+		r.Parent = card
+		return r
+	end
+
+	-- helper cek filter area & pet
+	local function anyAreaChecked()
+		for _, v in pairs(selectedAreas) do
+			if v then return true end
+		end
+		return false
+	end
+
+	local function anyRarityChecked()
+		for _, v in pairs(selectedRarities) do
+			if v then return true end
+		end
+		return false
+	end
+
+	local function areaAllowed(zoneName)
+		if not anyAreaChecked() then
+			return true
+		end
+		return selectedAreas[tostring(zoneName or "")] == true
+	end
+
+	local function petMatchesFilter(info)
+		local hasRarity = anyRarityChecked()
+		local hasIncome = (filterState.minIncome > 0)
+		local hasName = (filterState.petName ~= "")
+
+		if not hasRarity and not hasIncome and not hasName then
+			return true
+		end
+
+		if hasRarity then
+			for r, on in pairs(selectedRarities) do
+				if on and info.rarities and info.rarities[string.lower(r)] then
+					return true
+				end
+			end
+		end
+
+		if hasIncome and info.income >= filterState.minIncome then
+			return true
+		end
+
+		if hasName then
+			local lname = string.lower(info.name)
+			for kw in string.gmatch(filterState.petName, "[^,]+") do
+				local cleanKw = string.lower(string.gsub(kw, "^%s*(.-)%s*$", "%1"))
+				if cleanKw ~= "" and string.find(lname, cleanKw, 1, true) then
+					return true
+				end
+			end
+		end
+
+		return false
+	end
+
+	local function targetAllowed(eggModel)
+		local info = getEggInfo(eggModel)
+		if not areaAllowed(info.zone) then
+			return false, info
+		end
+		return petMatchesFilter(info), info
+	end
+
+
+
+	-- jeda rubberband (2-3 detik, toggle UI tetap menyala)
+	local function triggerRubberbandPause(reasonText)
+		local pauseSec = SLAY_RB_PAUSE_MIN + math.random() * (SLAY_RB_PAUSE_MAX - SLAY_RB_PAUSE_MIN)
+		rubberbandPausedUntil = os.clock() + pauseSec
+		statusLbl.Text = string.format("Rubberband (%s) • jeda %.1fs", reasonText or "tarik", pauseSec)
+		task.wait(pauseSec)
+	end
+
+	local function waitIfRubberbandPaused()
+		local rem = rubberbandPausedUntil - os.clock()
+		if rem > 0 then
+			task.wait(rem)
+		end
+	end
+
+	-- ==========================================
+	-- TAB FILTER (2 SUB-TAB: PET/RARITY & AREA)
+	-- ==========================================
+	local subBar = Instance.new("Frame")
+	subBar.Size = UDim2.new(1, 0, 0, 26)
+	subBar.BackgroundTransparency = 1
+	subBar.ZIndex = 8
+	subBar.Parent = filterPage
+
+	local petSubBtn = Instance.new("TextButton")
+	petSubBtn.Position = UDim2.fromOffset(0, 0)
+	petSubBtn.Size = UDim2.new(0.5, -3, 1, 0)
+	petSubBtn.BackgroundColor3 = pal.accent
+	petSubBtn.BorderSizePixel = 0
+	petSubBtn.Text = "Pet & Rarity"
+	petSubBtn.Font = Enum.Font.GothamBold
+	petSubBtn.TextSize = 10.5
+	petSubBtn.TextColor3 = Color3.new(1, 1, 1)
+	petSubBtn.ZIndex = 9
+	petSubBtn.Parent = subBar
+	round(petSubBtn, 6)
+	local petSubStroke = stroke(petSubBtn, pal.accentBright, 1)
+
+	local areaSubBtn = Instance.new("TextButton")
+	areaSubBtn.Position = UDim2.new(0.5, 3, 0, 0)
+	areaSubBtn.Size = UDim2.new(0.5, -3, 1, 0)
+	areaSubBtn.BackgroundColor3 = pal.row
+	areaSubBtn.BorderSizePixel = 0
+	areaSubBtn.Text = "Area (0/13)"
+	areaSubBtn.Font = Enum.Font.GothamBold
+	areaSubBtn.TextSize = 10.5
+	areaSubBtn.TextColor3 = pal.muted
+	areaSubBtn.ZIndex = 9
+	areaSubBtn.Parent = subBar
+	round(areaSubBtn, 6)
+	local areaSubStroke = stroke(areaSubBtn, pal.border, 1)
+
+	local petFilterContainer = Instance.new("Frame")
+	petFilterContainer.Position = UDim2.fromOffset(0, 32)
+	petFilterContainer.Size = UDim2.new(1, 0, 1, -32)
+	petFilterContainer.BackgroundTransparency = 1
+	petFilterContainer.Visible = true
+	petFilterContainer.ZIndex = 8
+	petFilterContainer.Parent = filterPage
+
+	local areaFilterContainer = Instance.new("Frame")
+	areaFilterContainer.Position = UDim2.fromOffset(0, 32)
+	areaFilterContainer.Size = UDim2.new(1, 0, 1, -32)
+	areaFilterContainer.BackgroundTransparency = 1
+	areaFilterContainer.Visible = false
+	areaFilterContainer.ZIndex = 8
+	areaFilterContainer.Parent = filterPage
+
+	local function selectFilterSub(which)
+		local isPet = (which == "pet")
+		petFilterContainer.Visible = isPet
+		areaFilterContainer.Visible = not isPet
+
+		petSubBtn.BackgroundColor3 = isPet and pal.accent or pal.row
+		petSubBtn.TextColor3 = isPet and Color3.new(1, 1, 1) or pal.muted
+		petSubStroke.Color = isPet and pal.accentBright or pal.border
+
+		areaSubBtn.BackgroundColor3 = (not isPet) and pal.accent or pal.row
+		areaSubBtn.TextColor3 = (not isPet) and Color3.new(1, 1, 1) or pal.muted
+		areaSubStroke.Color = (not isPet) and pal.accentBright or pal.border
+	end
+
+	petSubBtn.MouseButton1Click:Connect(function() selectFilterSub("pet") end)
+	areaSubBtn.MouseButton1Click:Connect(function() selectFilterSub("area") end)
+
+	-- --- ISI SUB-TAB PET & RARITY ---
+	local petInputRow = Instance.new("Frame")
+	petInputRow.Size = UDim2.new(1, 0, 0, 26)
+	petInputRow.BackgroundTransparency = 1
+	petInputRow.ZIndex = 8
+	petInputRow.Parent = petFilterContainer
+
+	local incBox = Instance.new("TextBox")
+	incBox.Position = UDim2.fromOffset(0, 0)
+	incBox.Size = UDim2.new(0.45, -3, 1, 0)
+	incBox.BackgroundColor3 = pal.inputBg
+	incBox.BorderSizePixel = 0
+	incBox.ClearTextOnFocus = false
+	incBox.PlaceholderText = "Min Income (0)"
+	incBox.PlaceholderColor3 = pal.muted
+	incBox.Text = ""
+	incBox.Font = Enum.Font.GothamMedium
+	incBox.TextSize = 10
+	incBox.TextColor3 = pal.text
+	incBox.ZIndex = 9
+	incBox.Parent = petInputRow
+	round(incBox, 6)
+	stroke(incBox, pal.border, 1)
+
+	local nameBox = Instance.new("TextBox")
+	nameBox.Position = UDim2.new(0.45, 3, 0, 0)
+	nameBox.Size = UDim2.new(0.55, -3, 1, 0)
+	nameBox.BackgroundColor3 = pal.inputBg
+	nameBox.BorderSizePixel = 0
+	nameBox.ClearTextOnFocus = false
+	nameBox.PlaceholderText = "Pet / Egg Name"
+	nameBox.PlaceholderColor3 = pal.muted
+	nameBox.Text = ""
+	nameBox.Font = Enum.Font.GothamMedium
+	nameBox.TextSize = 10
+	nameBox.TextColor3 = pal.text
+	nameBox.ZIndex = 9
+	nameBox.Parent = petInputRow
+	round(nameBox, 6)
+	stroke(nameBox, pal.border, 1)
+
+	incBox:GetPropertyChangedSignal("Text"):Connect(function()
+		filterState.minIncome = parseCompactNumber(incBox.Text) or 0
+	end)
+
+	nameBox:GetPropertyChangedSignal("Text"):Connect(function()
+		filterState.petName = string.gsub(nameBox.Text, "^%s*(.-)%s*$", "%1")
+	end)
+
+	local rarityHeader = Instance.new("Frame")
+	rarityHeader.Position = UDim2.fromOffset(0, 31)
+	rarityHeader.Size = UDim2.new(1, 0, 0, 22)
+	rarityHeader.BackgroundTransparency = 1
+	rarityHeader.ZIndex = 8
+	rarityHeader.Parent = petFilterContainer
+
+	local rarityCountLbl = Instance.new("TextLabel")
+	rarityCountLbl.Position = UDim2.fromOffset(2, 0)
+	rarityCountLbl.Size = UDim2.new(1, -96, 1, 0)
+	rarityCountLbl.BackgroundTransparency = 1
+	rarityCountLbl.Text = string.format("Rarity Pet (0/%d • All)", #RARITIES)
+	rarityCountLbl.Font = Enum.Font.GothamBold
+	rarityCountLbl.TextSize = 10
+	rarityCountLbl.TextColor3 = pal.muted
+	rarityCountLbl.TextXAlignment = Enum.TextXAlignment.Left
+	rarityCountLbl.ZIndex = 9
+	rarityCountLbl.Parent = rarityHeader
+
+	local rarityAllBtn = Instance.new("TextButton")
+	rarityAllBtn.AnchorPoint = Vector2.new(1, 0.5)
+	rarityAllBtn.Position = UDim2.new(1, -46, 0.5, 0)
+	rarityAllBtn.Size = UDim2.fromOffset(42, 20)
+	rarityAllBtn.BackgroundColor3 = pal.row
+	rarityAllBtn.BorderSizePixel = 0
+	rarityAllBtn.Text = "All"
+	rarityAllBtn.Font = Enum.Font.GothamBold
+	rarityAllBtn.TextSize = 9.5
+	rarityAllBtn.TextColor3 = pal.text
+	rarityAllBtn.ZIndex = 9
+	rarityAllBtn.Parent = rarityHeader
+	round(rarityAllBtn, 5)
+	stroke(rarityAllBtn, pal.border, 1)
+
+	local rarityClearBtn = Instance.new("TextButton")
+	rarityClearBtn.AnchorPoint = Vector2.new(1, 0.5)
+	rarityClearBtn.Position = UDim2.new(1, 0, 0.5, 0)
+	rarityClearBtn.Size = UDim2.fromOffset(42, 20)
+	rarityClearBtn.BackgroundColor3 = pal.row
+	rarityClearBtn.BorderSizePixel = 0
+	rarityClearBtn.Text = "Clear"
+	rarityClearBtn.Font = Enum.Font.GothamBold
+	rarityClearBtn.TextSize = 9.5
+	rarityClearBtn.TextColor3 = pal.muted
+	rarityClearBtn.ZIndex = 9
+	rarityClearBtn.Parent = rarityHeader
+	round(rarityClearBtn, 5)
+	stroke(rarityClearBtn, pal.border, 1)
+
+	local rarityScroll = Instance.new("ScrollingFrame")
+	rarityScroll.Position = UDim2.fromOffset(0, 56)
+	rarityScroll.Size = UDim2.new(1, 0, 1, -56)
+	rarityScroll.BackgroundColor3 = pal.inputBg
+	rarityScroll.BorderSizePixel = 0
+	rarityScroll.ScrollBarThickness = 3
+	rarityScroll.ScrollBarImageColor3 = pal.accent
+	rarityScroll.CanvasSize = UDim2.fromOffset(0, 0)
+	rarityScroll.ZIndex = 8
+	rarityScroll.Parent = petFilterContainer
+	round(rarityScroll, 7)
+	stroke(rarityScroll, pal.border, 1)
+
+	local rarityLay = Instance.new("UIListLayout")
+	rarityLay.Padding = UDim.new(0, 4)
+	rarityLay.Parent = rarityScroll
+
+	local rarityPad = Instance.new("UIPadding")
+	rarityPad.PaddingTop = UDim.new(0, 5)
+	rarityPad.PaddingBottom = UDim.new(0, 5)
+	rarityPad.PaddingLeft = UDim.new(0, 5)
+	rarityPad.PaddingRight = UDim.new(0, 6)
+	rarityPad.Parent = rarityScroll
+
+	rarityLay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		rarityScroll.CanvasSize = UDim2.fromOffset(0, rarityLay.AbsoluteContentSize.Y + 10)
+	end)
+
+	-- --- ISI SUB-TAB AREA ---
+	local areaHeader = Instance.new("Frame")
+	areaHeader.Position = UDim2.fromOffset(0, 0)
+	areaHeader.Size = UDim2.new(1, 0, 0, 22)
+	areaHeader.BackgroundTransparency = 1
+	areaHeader.ZIndex = 8
+	areaHeader.Parent = areaFilterContainer
+
+	local areaCountLbl = Instance.new("TextLabel")
+	areaCountLbl.Position = UDim2.fromOffset(2, 0)
+	areaCountLbl.Size = UDim2.new(1, -96, 1, 0)
+	areaCountLbl.BackgroundTransparency = 1
+	areaCountLbl.Text = "Pilih Area (0/13 • All)"
+	areaCountLbl.Font = Enum.Font.GothamBold
+	areaCountLbl.TextSize = 10
+	areaCountLbl.TextColor3 = pal.muted
+	areaCountLbl.TextXAlignment = Enum.TextXAlignment.Left
+	areaCountLbl.ZIndex = 9
+	areaCountLbl.Parent = areaHeader
+
+	local areaAllBtn = Instance.new("TextButton")
+	areaAllBtn.AnchorPoint = Vector2.new(1, 0.5)
+	areaAllBtn.Position = UDim2.new(1, -46, 0.5, 0)
+	areaAllBtn.Size = UDim2.fromOffset(42, 20)
+	areaAllBtn.BackgroundColor3 = pal.row
+	areaAllBtn.BorderSizePixel = 0
+	areaAllBtn.Text = "All"
+	areaAllBtn.Font = Enum.Font.GothamBold
+	areaAllBtn.TextSize = 9.5
+	areaAllBtn.TextColor3 = pal.text
+	areaAllBtn.ZIndex = 9
+	areaAllBtn.Parent = areaHeader
+	round(areaAllBtn, 5)
+	stroke(areaAllBtn, pal.border, 1)
+
+	local areaClearBtn = Instance.new("TextButton")
+	areaClearBtn.AnchorPoint = Vector2.new(1, 0.5)
+	areaClearBtn.Position = UDim2.new(1, 0, 0.5, 0)
+	areaClearBtn.Size = UDim2.fromOffset(42, 20)
+	areaClearBtn.BackgroundColor3 = pal.row
+	areaClearBtn.BorderSizePixel = 0
+	areaClearBtn.Text = "Clear"
+	areaClearBtn.Font = Enum.Font.GothamBold
+	areaClearBtn.TextSize = 9.5
+	areaClearBtn.TextColor3 = pal.muted
+	areaClearBtn.ZIndex = 9
+	areaClearBtn.Parent = areaHeader
+	round(areaClearBtn, 5)
+	stroke(areaClearBtn, pal.border, 1)
+
+	local areaScroll = Instance.new("ScrollingFrame")
+	areaScroll.Position = UDim2.fromOffset(0, 26)
+	areaScroll.Size = UDim2.new(1, 0, 1, -26)
+	areaScroll.BackgroundColor3 = pal.inputBg
+	areaScroll.BorderSizePixel = 0
+	areaScroll.ScrollBarThickness = 3
+	areaScroll.ScrollBarImageColor3 = pal.accent
+	areaScroll.CanvasSize = UDim2.fromOffset(0, 0)
+	areaScroll.ZIndex = 8
+	areaScroll.Parent = areaFilterContainer
+	round(areaScroll, 7)
+	stroke(areaScroll, pal.border, 1)
+
+	local areaLay = Instance.new("UIListLayout")
+	areaLay.Padding = UDim.new(0, 4)
+	areaLay.Parent = areaScroll
+
+	local areaPad = Instance.new("UIPadding")
+	areaPad.PaddingTop = UDim.new(0, 5)
+	areaPad.PaddingBottom = UDim.new(0, 5)
+	areaPad.PaddingLeft = UDim.new(0, 5)
+	areaPad.PaddingRight = UDim.new(0, 6)
+	areaPad.Parent = areaScroll
+
+	areaLay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		areaScroll.CanvasSize = UDim2.fromOffset(0, areaLay.AbsoluteContentSize.Y + 10)
+	end)
+
+	-- builder checkbox reusable untuk Area (+ tombol TP) & Rarity Pet
+	local function makeCheckboxRow(parentScroll, titleText, subText, initialChecked, onChanged, onTp)
+		local rowBtn = Instance.new("TextButton")
+		rowBtn.Size = UDim2.new(1, 0, 0, 26)
+		rowBtn.BackgroundColor3 = pal.row
+		rowBtn.BorderSizePixel = 0
+		rowBtn.Text = ""
+		rowBtn.ZIndex = 9
+		rowBtn.Parent = parentScroll
+		round(rowBtn, 6)
+		local rowStroke = stroke(rowBtn, pal.border, 1)
+
+		local box = Instance.new("Frame")
+		box.AnchorPoint = Vector2.new(0, 0.5)
+		box.Position = UDim2.new(0, 7, 0.5, 0)
+		box.Size = UDim2.fromOffset(15, 15)
+		box.BackgroundColor3 = pal.inputBg
+		box.BorderSizePixel = 0
+		box.ZIndex = 10
+		box.Parent = rowBtn
+		round(box, 4)
+		local boxStroke = stroke(box, pal.border, 1)
+
+		local checkMark = Instance.new("TextLabel")
+		checkMark.Size = UDim2.fromScale(1, 1)
+		checkMark.BackgroundTransparency = 1
+		checkMark.Text = "✓"
+		checkMark.Font = Enum.Font.GothamBold
+		checkMark.TextSize = 11
+		checkMark.TextColor3 = Color3.new(1, 1, 1)
+		checkMark.Visible = false
+		checkMark.ZIndex = 11
+		checkMark.Parent = box
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Position = UDim2.fromOffset(28, 0)
+		nameLbl.Size = UDim2.new(1, onTp and -130 or -90, 1, 0)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Text = titleText
+		nameLbl.Font = Enum.Font.GothamMedium
+		nameLbl.TextSize = 10.5
+		nameLbl.TextColor3 = pal.text
+		nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+		nameLbl.ZIndex = 10
+		nameLbl.Parent = rowBtn
+
+		if subText and subText ~= "" then
+			local metaLbl = Instance.new("TextLabel")
+			metaLbl.AnchorPoint = Vector2.new(1, 0.5)
+			metaLbl.Position = UDim2.new(1, onTp and -46 or -8, 0.5, 0)
+			metaLbl.Size = UDim2.fromOffset(54, 18)
+			metaLbl.BackgroundTransparency = 1
+			metaLbl.Text = subText
+			metaLbl.Font = Enum.Font.Code
+			metaLbl.TextSize = 9.5
+			metaLbl.TextColor3 = pal.muted
+			metaLbl.TextXAlignment = Enum.TextXAlignment.Right
+			metaLbl.ZIndex = 10
+			metaLbl.Parent = rowBtn
+		end
+
+		if onTp then
+			local tpBtn = Instance.new("TextButton")
+			tpBtn.AnchorPoint = Vector2.new(1, 0.5)
+			tpBtn.Position = UDim2.new(1, -6, 0.5, 0)
+			tpBtn.Size = UDim2.fromOffset(34, 18)
+			tpBtn.BackgroundColor3 = pal.accent
+			tpBtn.BorderSizePixel = 0
+			tpBtn.Text = "TP"
+			tpBtn.Font = Enum.Font.GothamBold
+			tpBtn.TextSize = 9.5
+			tpBtn.TextColor3 = Color3.new(1, 1, 1)
+			tpBtn.ZIndex = 11
+			tpBtn.Parent = rowBtn
+			round(tpBtn, 4)
+			stroke(tpBtn, pal.accentBright, 1)
+			tpBtn.MouseButton1Click:Connect(function()
+				onTp()
+			end)
+		end
+
+		local checked = initialChecked == true
+		local function applyVisual(val)
+			checked = val == true
+			if checked then
+				box.BackgroundColor3 = pal.accent
+				boxStroke.Color = pal.accentBright
+				rowStroke.Color = pal.accent
+				checkMark.Visible = true
+			else
+				box.BackgroundColor3 = pal.inputBg
+				boxStroke.Color = pal.border
+				rowStroke.Color = pal.border
+				checkMark.Visible = false
+			end
+		end
+
+		applyVisual(checked)
+
+		rowBtn.MouseButton1Click:Connect(function()
+			applyVisual(not checked)
+			if onChanged then onChanged(checked) end
+		end)
+
+		return applyVisual
+	end
+
+	local function refreshRarityCounter()
+		local c = 0
+		for _, r in ipairs(RARITIES) do
+			if selectedRarities[r] then c += 1 end
+		end
+		rarityCountLbl.Text = string.format("Rarity Pet (%d/%d • %s)", c, #RARITIES, c == 0 and "All" or "Filtered")
+	end
+
+	local function refreshAreaCounter()
+		local c = 0
+		for _, a in ipairs(AREAS) do
+			if selectedAreas[a.id] then c += 1 end
+		end
+		areaCountLbl.Text = string.format("Pilih Area (%d/%d • %s)", c, #AREAS, c == 0 and "All" or "Filtered")
+		areaSubBtn.Text = string.format("Area (%d/%d)", c, #AREAS)
+	end
+
+	local raritySetters = {}
+	for _, r in ipairs(RARITIES) do
+		raritySetters[r] = makeCheckboxRow(rarityScroll, r, nil, selectedRarities[r], function(val)
+			selectedRarities[r] = val
+			refreshRarityCounter()
+		end)
+	end
+
+	local areaSetters = {}
+	for i, a in ipairs(AREAS) do
+		local distTag = string.format("Z:%d", math.floor(a.z))
+		areaSetters[a.id] = makeCheckboxRow(areaScroll, string.format("%02d. %s", i, a.id), distTag, selectedAreas[a.id], function(val)
+			selectedAreas[a.id] = val
+			refreshAreaCounter()
+		end, function()
+			areaTpToken += 1
+			local myTok = areaTpToken
+			statusLbl.Text = "Tween -> Area " .. a.id .. "..."
+			task.spawn(function()
+				local cf = getAreaCFrame(a.id, a.z)
+				local destPos = Vector3.new(cf.Position.X, math.max(cf.Position.Y + 3, 4), cf.Position.Z)
+				local okTp = tweenToCf(cf, function() return areaTpToken ~= myTok end, getAdaptiveMoveSpeed, 2.5)
+				if areaTpToken == myTok then
+					statusLbl.Text = okTp and ("Sampai di Area " .. a.id) or ("TP " .. a.id .. " gagal/dihentikan")
+					if okTp then
+						-- Penjaga anti-tarik-balik tambahan saat diam di area tujuan
+						local guardUntil = os.clock() + 3.5
+						while os.clock() < guardUntil and areaTpToken == myTok do
+							if act.autoSteal or act.autoBreak or act.autoTreadmill then break end
+							local ch = plr.Character
+							local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+							local hrp = getHrp()
+							if not hrp or (hum and hum.MoveDirection.Magnitude > 0.1) then break end
+							if (hrp.Position - destPos).Magnitude > 14 then
+								setCharNoclip(true)
+								forceStopAtDest(destPos, 0.80, function() return areaTpToken ~= myTok end)
+								setTpPad(nil)
+								setCharNoclip(false)
+							end
+							task.wait(0.08)
+						end
+					end
+				end
+			end)
+		end)
+	end
+
+	local plazaHeaderLbl = Instance.new("TextLabel")
+	plazaHeaderLbl.Size = UDim2.new(1, 0, 0, 20)
+	plazaHeaderLbl.BackgroundTransparency = 1
+	plazaHeaderLbl.Text = "— Winter MachinePlaza (TP Cepat) —"
+	plazaHeaderLbl.Font = Enum.Font.GothamBold
+	plazaHeaderLbl.TextSize = 9.5
+	plazaHeaderLbl.TextColor3 = pal.accentBright
+	plazaHeaderLbl.TextXAlignment = Enum.TextXAlignment.Left
+	plazaHeaderLbl.ZIndex = 9
+	plazaHeaderLbl.Parent = areaScroll
+
+	for _, sp in ipairs(PLAZA_SPOTS) do
+		local pRow = Instance.new("Frame")
+		pRow.Size = UDim2.new(1, 0, 0, 26)
+		pRow.BackgroundColor3 = pal.row
+		pRow.BorderSizePixel = 0
+		pRow.ZIndex = 9
+		pRow.Parent = areaScroll
+		round(pRow, 6)
+		stroke(pRow, pal.border, 1)
+
+		local pLbl = Instance.new("TextLabel")
+		pLbl.Position = UDim2.fromOffset(8, 0)
+		pLbl.Size = UDim2.new(1, -106, 1, 0)
+		pLbl.BackgroundTransparency = 1
+		pLbl.Text = sp.label
+		pLbl.Font = Enum.Font.GothamMedium
+		pLbl.TextSize = 10
+		pLbl.TextColor3 = pal.text
+		pLbl.TextXAlignment = Enum.TextXAlignment.Left
+		pLbl.ZIndex = 10
+		pLbl.Parent = pRow
+
+		local zLbl = Instance.new("TextLabel")
+		zLbl.AnchorPoint = Vector2.new(1, 0.5)
+		zLbl.Position = UDim2.new(1, -46, 0.5, 0)
+		zLbl.Size = UDim2.fromOffset(54, 18)
+		zLbl.BackgroundTransparency = 1
+		zLbl.Text = string.format("Z:%d", math.floor(sp.pos.Z))
+		zLbl.Font = Enum.Font.Code
+		zLbl.TextSize = 9
+		zLbl.TextColor3 = pal.muted
+		zLbl.TextXAlignment = Enum.TextXAlignment.Right
+		zLbl.ZIndex = 10
+		zLbl.Parent = pRow
+
+		local tpBtn = Instance.new("TextButton")
+		tpBtn.AnchorPoint = Vector2.new(1, 0.5)
+		tpBtn.Position = UDim2.new(1, -5, 0.5, 0)
+		tpBtn.Size = UDim2.fromOffset(36, 18)
+		tpBtn.BackgroundColor3 = pal.accent
+		tpBtn.BorderSizePixel = 0
+		tpBtn.Text = "TP"
+		tpBtn.Font = Enum.Font.GothamBold
+		tpBtn.TextSize = 9.5
+		tpBtn.TextColor3 = Color3.new(1, 1, 1)
+		tpBtn.ZIndex = 10
+		tpBtn.Parent = pRow
+		round(tpBtn, 4)
+
+		tpBtn.MouseButton1Click:Connect(function()
+			areaTpToken += 1
+			local myTok = areaTpToken
+			statusLbl.Text = "Tween -> " .. sp.label .. "..."
+			task.spawn(function()
+				local cf = getPlazaSpotCFrame(sp.id)
+				local destPos = Vector3.new(cf.Position.X, math.max(cf.Position.Y + 3, 4), cf.Position.Z)
+				local okTp = tweenToCf(cf, function() return areaTpToken ~= myTok end, getAdaptiveMoveSpeed, 2.5)
+				if areaTpToken == myTok then
+					statusLbl.Text = okTp and ("Sampai di " .. sp.label) or ("TP " .. sp.label .. " gagal/dihentikan")
+					if okTp then
+						local guardUntil = os.clock() + 3.5
+						while os.clock() < guardUntil and areaTpToken == myTok do
+							if act.autoSteal or act.autoBreak or act.autoTreadmill then break end
+							local ch = plr.Character
+							local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+							local hrp = getHrp()
+							if not hrp or (hum and hum.MoveDirection.Magnitude > 0.1) then break end
+							if (hrp.Position - destPos).Magnitude > 14 then
+								setCharNoclip(true)
+								forceStopAtDest(destPos, 0.80, function() return areaTpToken ~= myTok end)
+								setTpPad(nil)
+								setCharNoclip(false)
+							end
+							task.wait(0.08)
+						end
+					end
+				end
+			end)
+		end)
+	end
+
+	rarityAllBtn.MouseButton1Click:Connect(function()
+		for _, r in ipairs(RARITIES) do
+			selectedRarities[r] = true
+			if raritySetters[r] then raritySetters[r](true) end
+		end
+		refreshRarityCounter()
+	end)
+
+	rarityClearBtn.MouseButton1Click:Connect(function()
+		for _, r in ipairs(RARITIES) do
+			selectedRarities[r] = false
+			if raritySetters[r] then raritySetters[r](false) end
+		end
+		refreshRarityCounter()
+	end)
+
+	areaAllBtn.MouseButton1Click:Connect(function()
+		for _, a in ipairs(AREAS) do
+			selectedAreas[a.id] = true
+			if areaSetters[a.id] then areaSetters[a.id](true) end
+		end
+		refreshAreaCounter()
+	end)
+
+	areaClearBtn.MouseButton1Click:Connect(function()
+		for _, a in ipairs(AREAS) do
+			selectedAreas[a.id] = false
+			if areaSetters[a.id] then areaSetters[a.id](false) end
+		end
+		refreshAreaCounter()
+	end)
+
+	refreshRarityCounter()
+	refreshAreaCounter()
+
+
+	-- ==========================================
+	-- TAB SELL (AUTO SELL INVENTORY + PETPANEL INCOME)
+	-- ==========================================
+	local sellTopRow = Instance.new("Frame")
+	sellTopRow.Size = UDim2.new(1, 0, 0, 32)
+	sellTopRow.BackgroundTransparency = 1
+	sellTopRow.ZIndex = 8
+	sellTopRow.Parent = sellPage
+
+	local autoSellCard = Instance.new("Frame")
+	autoSellCard.Size = UDim2.new(0.68, -3, 1, 0)
+	autoSellCard.BackgroundColor3 = pal.row
+	autoSellCard.BorderSizePixel = 0
+	autoSellCard.ZIndex = 8
+	autoSellCard.Parent = sellTopRow
+	round(autoSellCard, 7)
+	local autoSellStroke = stroke(autoSellCard, pal.border, 1)
+
+	local autoSellLbl = Instance.new("TextLabel")
+	autoSellLbl.Position = UDim2.fromOffset(10, 0)
+	autoSellLbl.Size = UDim2.new(1, -64, 1, 0)
+	autoSellLbl.BackgroundTransparency = 1
+	autoSellLbl.Text = "Auto Sell Pets"
+	autoSellLbl.Font = Enum.Font.GothamMedium
+	autoSellLbl.TextSize = 11
+	autoSellLbl.TextColor3 = pal.text
+	autoSellLbl.TextXAlignment = Enum.TextXAlignment.Left
+	autoSellLbl.ZIndex = 9
+	autoSellLbl.Parent = autoSellCard
+
+	local sellSw = Instance.new("TextButton")
+	sellSw.AnchorPoint = Vector2.new(1, 0.5)
+	sellSw.Position = UDim2.new(1, -6, 0.5, 0)
+	sellSw.Size = UDim2.fromOffset(48, 20)
+	sellSw.BackgroundColor3 = pal.offSw
+	sellSw.BorderSizePixel = 0
+	sellSw.Text = ""
+	sellSw.ZIndex = 9
+	sellSw.Parent = autoSellCard
+	round(sellSw, 99)
+	local sellSwStroke = stroke(sellSw, pal.border, 1)
+
+	local sellKnob = Instance.new("Frame")
+	sellKnob.AnchorPoint = Vector2.new(0, 0.5)
+	sellKnob.Position = UDim2.fromOffset(3, 10)
+	sellKnob.Size = UDim2.fromOffset(14, 14)
+	sellKnob.BackgroundColor3 = pal.muted
+	sellKnob.BorderSizePixel = 0
+	sellKnob.ZIndex = 10
+	sellKnob.Parent = sellSw
+	round(sellKnob, 99)
+
+	local sellTag = Instance.new("TextLabel")
+	sellTag.Position = UDim2.fromOffset(19, 0)
+	sellTag.Size = UDim2.new(1, -21, 1, 0)
+	sellTag.BackgroundTransparency = 1
+	sellTag.Text = "OFF"
+	sellTag.Font = Enum.Font.GothamBold
+	sellTag.TextSize = 9
+	sellTag.TextColor3 = pal.muted
+	sellTag.ZIndex = 10
+	sellTag.Parent = sellSw
+
+	local sellNowBtn = Instance.new("TextButton")
+	sellNowBtn.Position = UDim2.new(0.68, 3, 0, 0)
+	sellNowBtn.Size = UDim2.new(0.32, -3, 1, 0)
+	sellNowBtn.BackgroundColor3 = pal.accent
+	sellNowBtn.BorderSizePixel = 0
+	sellNowBtn.Text = "Sell Now"
+	sellNowBtn.Font = Enum.Font.GothamBold
+	sellNowBtn.TextSize = 10.5
+	sellNowBtn.TextColor3 = Color3.new(1, 1, 1)
+	sellNowBtn.ZIndex = 9
+	sellNowBtn.Parent = sellTopRow
+	round(sellNowBtn, 7)
+	stroke(sellNowBtn, pal.accentBright, 1)
+
+	local sellInputRow = Instance.new("Frame")
+	sellInputRow.Position = UDim2.fromOffset(0, 37)
+	sellInputRow.Size = UDim2.new(1, 0, 0, 26)
+	sellInputRow.BackgroundTransparency = 1
+	sellInputRow.ZIndex = 8
+	sellInputRow.Parent = sellPage
+
+	local sellIncBox = Instance.new("TextBox")
+	sellIncBox.Position = UDim2.fromOffset(0, 0)
+	sellIncBox.Size = UDim2.new(0.48, -3, 1, 0)
+	sellIncBox.BackgroundColor3 = pal.inputBg
+	sellIncBox.BorderSizePixel = 0
+	sellIncBox.ClearTextOnFocus = false
+	sellIncBox.PlaceholderText = "Max Income (e.g. 1B)"
+	sellIncBox.PlaceholderColor3 = pal.muted
+	sellIncBox.Text = ""
+	sellIncBox.Font = Enum.Font.GothamMedium
+	sellIncBox.TextSize = 10
+	sellIncBox.TextColor3 = pal.text
+	sellIncBox.ZIndex = 9
+	sellIncBox.Parent = sellInputRow
+	round(sellIncBox, 6)
+	stroke(sellIncBox, pal.border, 1)
+
+	local sellNameBox = Instance.new("TextBox")
+	sellNameBox.Position = UDim2.new(0.48, 3, 0, 0)
+	sellNameBox.Size = UDim2.new(0.52, -3, 1, 0)
+	sellNameBox.BackgroundColor3 = pal.inputBg
+	sellNameBox.BorderSizePixel = 0
+	sellNameBox.ClearTextOnFocus = false
+	sellNameBox.PlaceholderText = "Pet Name (a, b)"
+	sellNameBox.PlaceholderColor3 = pal.muted
+	sellNameBox.Text = ""
+	sellNameBox.Font = Enum.Font.GothamMedium
+	sellNameBox.TextSize = 10
+	sellNameBox.TextColor3 = pal.text
+	sellNameBox.ZIndex = 9
+	sellNameBox.Parent = sellInputRow
+	round(sellNameBox, 6)
+	stroke(sellNameBox, pal.border, 1)
+
+	sellIncBox:GetPropertyChangedSignal("Text"):Connect(function()
+		sellState.maxIncome = parseCompactNumber(sellIncBox.Text) or 0
+	end)
+
+	sellNameBox:GetPropertyChangedSignal("Text"):Connect(function()
+		sellState.petName = string.gsub(sellNameBox.Text, "^%s*(.-)%s*$", "%1")
+	end)
+
+	local sellRarityHeader = Instance.new("Frame")
+	sellRarityHeader.Position = UDim2.fromOffset(0, 68)
+	sellRarityHeader.Size = UDim2.new(1, 0, 0, 22)
+	sellRarityHeader.BackgroundTransparency = 1
+	sellRarityHeader.ZIndex = 8
+	sellRarityHeader.Parent = sellPage
+
+	local sellRarityCountLbl = Instance.new("TextLabel")
+	sellRarityCountLbl.Position = UDim2.fromOffset(2, 0)
+	sellRarityCountLbl.Size = UDim2.new(1, -96, 1, 0)
+	sellRarityCountLbl.BackgroundTransparency = 1
+	sellRarityCountLbl.Text = string.format("Rarity Jual (0/%d)", #RARITIES)
+	sellRarityCountLbl.Font = Enum.Font.GothamBold
+	sellRarityCountLbl.TextSize = 10
+	sellRarityCountLbl.TextColor3 = pal.muted
+	sellRarityCountLbl.TextXAlignment = Enum.TextXAlignment.Left
+	sellRarityCountLbl.ZIndex = 9
+	sellRarityCountLbl.Parent = sellRarityHeader
+
+	local sellAllBtn = Instance.new("TextButton")
+	sellAllBtn.AnchorPoint = Vector2.new(1, 0.5)
+	sellAllBtn.Position = UDim2.new(1, -46, 0.5, 0)
+	sellAllBtn.Size = UDim2.fromOffset(42, 20)
+	sellAllBtn.BackgroundColor3 = pal.row
+	sellAllBtn.BorderSizePixel = 0
+	sellAllBtn.Text = "All"
+	sellAllBtn.Font = Enum.Font.GothamBold
+	sellAllBtn.TextSize = 9.5
+	sellAllBtn.TextColor3 = pal.text
+	sellAllBtn.ZIndex = 9
+	sellAllBtn.Parent = sellRarityHeader
+	round(sellAllBtn, 5)
+	stroke(sellAllBtn, pal.border, 1)
+
+	local sellClearBtn = Instance.new("TextButton")
+	sellClearBtn.AnchorPoint = Vector2.new(1, 0.5)
+	sellClearBtn.Position = UDim2.new(1, 0, 0.5, 0)
+	sellClearBtn.Size = UDim2.fromOffset(42, 20)
+	sellClearBtn.BackgroundColor3 = pal.row
+	sellClearBtn.BorderSizePixel = 0
+	sellClearBtn.Text = "Clear"
+	sellClearBtn.Font = Enum.Font.GothamBold
+	sellClearBtn.TextSize = 9.5
+	sellClearBtn.TextColor3 = pal.muted
+	sellClearBtn.ZIndex = 9
+	sellClearBtn.Parent = sellRarityHeader
+	round(sellClearBtn, 5)
+	stroke(sellClearBtn, pal.border, 1)
+
+	local sellScroll = Instance.new("ScrollingFrame")
+	sellScroll.Position = UDim2.fromOffset(0, 93)
+	sellScroll.Size = UDim2.new(1, 0, 1, -93)
+	sellScroll.BackgroundColor3 = pal.inputBg
+	sellScroll.BorderSizePixel = 0
+	sellScroll.ScrollBarThickness = 3
+	sellScroll.ScrollBarImageColor3 = pal.accent
+	sellScroll.CanvasSize = UDim2.fromOffset(0, 0)
+	sellScroll.ZIndex = 8
+	sellScroll.Parent = sellPage
+	round(sellScroll, 7)
+	stroke(sellScroll, pal.border, 1)
+
+	local sellLay = Instance.new("UIListLayout")
+	sellLay.Padding = UDim.new(0, 4)
+	sellLay.Parent = sellScroll
+
+	local sellPad = Instance.new("UIPadding")
+	sellPad.PaddingTop = UDim.new(0, 5)
+	sellPad.PaddingBottom = UDim.new(0, 5)
+	sellPad.PaddingLeft = UDim.new(0, 5)
+	sellPad.PaddingRight = UDim.new(0, 6)
+	sellPad.Parent = sellScroll
+
+	sellLay:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		sellScroll.CanvasSize = UDim2.fromOffset(0, sellLay.AbsoluteContentSize.Y + 10)
+	end)
+
+	local function refreshSellCounter()
+		local c = 0
+		for _, r in ipairs(RARITIES) do
+			if sellRarities[r] then c += 1 end
+		end
+		sellRarityCountLbl.Text = string.format("Rarity Jual (%d/%d)", c, #RARITIES)
+	end
+
+	local sellRaritySetters = {}
+	for _, r in ipairs(RARITIES) do
+		sellRaritySetters[r] = makeCheckboxRow(sellScroll, r, nil, sellRarities[r], function(val)
+			sellRarities[r] = val
+			refreshSellCounter()
+		end)
+	end
+
+	sellAllBtn.MouseButton1Click:Connect(function()
+		for _, r in ipairs(RARITIES) do
+			sellRarities[r] = true
+			if sellRaritySetters[r] then sellRaritySetters[r](true) end
+		end
+		refreshSellCounter()
+	end)
+
+	sellClearBtn.MouseButton1Click:Connect(function()
+		for _, r in ipairs(RARITIES) do
+			sellRarities[r] = false
+			if sellRaritySetters[r] then sellRaritySetters[r](false) end
+		end
+		refreshSellCounter()
+	end)
+
+	refreshSellCounter()
+
+	-- helper Auto Sell (cek Inventory + PetPanel income + pengecualian PenPets & Hotbar)
+	local function clickGuiBtn(btn)
+		if not btn then return false end
+		local sigNames = {"MouseButton1Down", "MouseButton1Up", "Activated", "MouseButton1Click"}
+		if type(firesignal) == "function" then
+			for _, sName in ipairs(sigNames) do
+				pcall(function() firesignal(btn[sName]) end)
+			end
+		end
+		if type(getconnections) == "function" then
+			for _, sName in ipairs(sigNames) do
+				pcall(function()
+					for _, conn in ipairs(getconnections(btn[sName])) do
+						conn:Fire()
+					end
+				end)
+			end
+		end
+		pcall(function() btn:Activate() end)
+		return true
+	end
+
+	local function getPlacedAndEquippedMaps()
+		local placedUids = {}
+		local hotbarKeys = {}
+		local plots = workspace:FindFirstChild("GameWorld") and workspace.GameWorld:FindFirstChild("Plots")
+		if plots then
+			for _, d in ipairs(plots:GetDescendants()) do
+				if d.Name == "PenPets" then
+					for _, pet in ipairs(d:GetChildren()) do
+						local owner = pet:GetAttribute("OwnerId")
+						local uid = pet:GetAttribute("PetUid") or pet:GetAttribute("Uid")
+						if uid ~= nil and (owner == nil or tonumber(owner) == plr.UserId) then
+							placedUids[tostring(uid)] = true
+						end
+					end
+				end
+			end
+		end
+
+		local pgui = plr:FindFirstChild("PlayerGui")
+		local hotbar = pgui and pgui:FindFirstChild("Hotbar")
+		local holder = hotbar and hotbar:FindFirstChild("Holder")
+		if holder then
+			for _, slot in ipairs(holder:GetChildren()) do
+				local lbl = slot:FindFirstChild("Label")
+				local wt = slot:FindFirstChild("Weight")
+				if lbl and lbl:IsA("TextLabel") and lbl.Text ~= "" then
+					local namePart = string.lower(stripRichText(lbl.Text))
+					local wtPart = (wt and wt:IsA("TextLabel")) and string.lower(stripRichText(wt.Text)) or ""
+					hotbarKeys[namePart .. "|" .. wtPart] = true
+					hotbarKeys[namePart] = true
+				end
+			end
+		end
+		return placedUids, hotbarKeys
+	end
+
+	local function getPetPanelMap()
+		local byUid = {}
+		local byName = {}
+		local pgui = plr:FindFirstChild("PlayerGui")
+		local mainHud = pgui and pgui:FindFirstChild("MainHUD")
+		local root = mainHud and mainHud:FindFirstChild("Root")
+		local petPanel = root and root:FindFirstChild("PetPanel")
+		local bodyF = petPanel and petPanel:FindFirstChild("Body")
+		local panel = bodyF and bodyF:FindFirstChild("Panel")
+		local list = panel and panel:FindFirstChild("List")
+		if not list then return byUid, byName end
+
+		for _, ch in ipairs(list:GetChildren()) do
+			local uid = string.match(ch.Name, "^Pet_(%d+)$")
+			local tLbl = ch:FindFirstChild("Title")
+			local iLbl = ch:FindFirstChild("Income")
+			if tLbl and tLbl:IsA("TextLabel") and iLbl and iLbl:IsA("TextLabel") then
+				local title = stripRichText(tLbl.Text)
+				local inc = parseCompactNumber(iLbl.Text) or 0
+				local rar = stripRichText(ch:GetAttribute("Rarity") or ch:GetAttribute("RarityFX") or "")
+				local entry = {uid = uid, title = title, income = inc, rarity = rar}
+				if uid then
+					byUid[tostring(uid)] = entry
+				end
+				local lk = string.lower(title)
+				if not byName[lk] then
+					byName[lk] = {}
+				end
+				table.insert(byName[lk], entry)
+			end
+		end
+		return byUid, byName
+	end
+
+	local function anySellRarityChecked()
+		for _, v in pairs(sellRarities) do
+			if v then return true end
+		end
+		return false
+	end
+
+	local function shouldSellCard(petName, rarity, income)
+		local hasRar = anySellRarityChecked()
+		local hasInc = (sellState.maxIncome > 0)
+		local hasName = (sellState.petName ~= "")
+
+		if not hasRar and not hasInc and not hasName then
+			return false
+		end
+
+		if hasRar and rarity ~= "" then
+			local lr = string.lower(stripRichText(rarity))
+			for r, on in pairs(sellRarities) do
+				if on and lr == string.lower(r) then
+					return true
+				end
+			end
+		end
+
+		if hasInc and income ~= nil and income <= sellState.maxIncome then
+			return true
+		end
+
+		if hasName and petName ~= "" then
+			local ln = string.lower(petName)
+			for kw in string.gmatch(sellState.petName, "[^,]+") do
+				local cleanKw = string.lower(string.gsub(kw, "^%s*(.-)%s*$", "%1"))
+				if cleanKw ~= "" and string.find(ln, cleanKw, 1, true) then
+					return true
+				end
+			end
+		end
+
+		return false
+	end
+
+	local sellBusy = false
+	local function runAutoSellOnce()
+		if sellBusy then return 0 end
+		if not anySellRarityChecked() and sellState.maxIncome <= 0 and sellState.petName == "" then
+			statusLbl.Text = "Auto Sell: pilih Rarity / Max Income / Nama dulu"
+			return 0
+		end
+
+		sellBusy = true
+		local soldCount = 0
+		pcall(function()
+			local pgui = plr:FindFirstChild("PlayerGui")
+			local inv = pgui and pgui:FindFirstChild("Inventory")
+			local winInv = inv and inv:FindFirstChild("Window")
+			local panel = winInv and winInv:FindFirstChild("Panel")
+			local cards = panel and panel:FindFirstChild("Cards")
+			local sellBtn = panel and panel:FindFirstChild("Sell")
+			local cancelBtn = panel and panel:FindFirstChild("Cancel")
+			local petsTab = panel and panel:FindFirstChild("PetsTab")
+			if not panel or not cards or not sellBtn then
+				statusLbl.Text = "Auto Sell: UI Inventory tidak ditemukan"
+				return
+			end
+
+			if petsTab then
+				clickGuiBtn(petsTab)
+				task.wait(0.12)
+			end
+			if cancelBtn and cancelBtn.Visible then
+				clickGuiBtn(cancelBtn)
+				task.wait(0.1)
+			end
+
+			local placedUids, hotbarKeys = getPlacedAndEquippedMaps()
+			local byUid, byName = getPetPanelMap()
+			local nameUseIdx = {}
+			local toSelect = {}
+
+			for _, card in ipairs(cards:GetChildren()) do
+				if card:IsA("GuiObject") then
+					local btn = card:FindFirstChild("Button")
+					local nLbl = btn and btn:FindFirstChild("Name")
+					if btn and nLbl and nLbl:IsA("TextLabel") then
+						local rawText = stripRichText(nLbl.Text)
+						local petName, weightStr = string.match(rawText, "^(.-)%s*%(([^%)]+)%)$")
+						if not petName then
+							petName = rawText
+							weightStr = ""
+						end
+						petName = string.gsub(petName, "^%s*(.-)%s*$", "%1")
+
+						local uid = card:GetAttribute("PetUid") or card:GetAttribute("Uid") or card:GetAttribute("Id") or btn:GetAttribute("PetUid")
+						local locked = card:GetAttribute("Locked") == true or btn:GetAttribute("Locked") == true
+						local equipped = card:GetAttribute("Equipped") == true or btn:GetAttribute("Equipped") == true
+
+						local isPlaced = uid ~= nil and placedUids[tostring(uid)] == true
+						local keyFull = string.lower(petName) .. "|" .. string.lower(weightStr)
+						local isHotbar = hotbarKeys[keyFull] == true
+
+						if not locked and not equipped and not isPlaced and not isHotbar then
+							local rarity = stripRichText(card:GetAttribute("RarityFX") or card:GetAttribute("Rarity") or btn:GetAttribute("RarityFX") or btn:GetAttribute("Rarity") or "")
+							if rarity == "" then
+								for _, cd in ipairs(card:GetDescendants()) do
+									local rAttr = cd:GetAttribute("RarityFX") or cd:GetAttribute("Rarity")
+									if type(rAttr) == "string" and rAttr ~= "" then
+										rarity = stripRichText(rAttr)
+										break
+									end
+								end
+							end
+
+							local income = nil
+							if uid ~= nil and byUid[tostring(uid)] then
+								income = byUid[tostring(uid)].income
+								if rarity == "" then rarity = byUid[tostring(uid)].rarity end
+							else
+								local lk = string.lower(petName)
+								local bucket = byName[lk]
+								if bucket and #bucket > 0 then
+									local idx = (nameUseIdx[lk] or 0) + 1
+									nameUseIdx[lk] = idx
+									local matchEntry = bucket[math.min(idx, #bucket)]
+									if matchEntry then
+										income = matchEntry.income
+										if rarity == "" then rarity = matchEntry.rarity end
+									end
+								end
+							end
+
+							if shouldSellCard(petName, rarity, income) then
+								table.insert(toSelect, btn)
+							end
+						end
+					end
+				end
+			end
+
+			if #toSelect == 0 then
+				statusLbl.Text = "Auto Sell: tidak ada pet cocok"
+				return
+			end
+
+			clickGuiBtn(sellBtn)
+			task.wait(0.15)
+			for _, btn in ipairs(toSelect) do
+				if not act.autoSell and soldCount == -1 then break end
+				clickGuiBtn(btn)
+				soldCount += 1
+				task.wait(0.04)
+			end
+			task.wait(0.12)
+			clickGuiBtn(sellBtn)
+			statusLbl.Text = string.format("Auto Sell: terjual %d pet", soldCount)
+		end)
+		sellBusy = false
+		return soldCount
+	end
+
+	local function setSellVisual(on)
+		if on then
+			sellSw.BackgroundColor3 = pal.accent
+			sellSwStroke.Color = pal.accentBright
+			autoSellStroke.Color = pal.accent
+			sellKnob.Position = UDim2.new(1, -17, 0.5, 0)
+			sellKnob.BackgroundColor3 = Color3.new(1, 1, 1)
+			sellTag.Position = UDim2.fromOffset(4, 0)
+			sellTag.Text = "ON"
+			sellTag.TextColor3 = Color3.new(1, 1, 1)
+		else
+			sellSw.BackgroundColor3 = pal.offSw
+			sellSwStroke.Color = pal.border
+			autoSellStroke.Color = pal.border
+			sellKnob.Position = UDim2.fromOffset(3, 10)
+			sellKnob.BackgroundColor3 = pal.muted
+			sellTag.Position = UDim2.fromOffset(19, 0)
+			sellTag.Text = "OFF"
+			sellTag.TextColor3 = pal.muted
+		end
+	end
+
+	local sellLoopSession = 0
+	sellSw.MouseButton1Click:Connect(function()
+		act.autoSell = not act.autoSell
+		setSellVisual(act.autoSell)
+		sellLoopSession += 1
+		local sid = sellLoopSession
+		if act.autoSell then
+			statusLbl.Text = "Auto Sell ON"
+			task.spawn(function()
+				while act.autoSell and sellLoopSession == sid do
+					if not act.autoTreadmill and not stealBusy then
+						runAutoSellOnce()
+					end
+					task.wait(3.0)
+				end
+			end)
+		else
+			statusLbl.Text = "Auto Sell OFF"
+		end
+	end)
+
+	sellNowBtn.MouseButton1Click:Connect(function()
+		task.spawn(runAutoSellOnce)
+	end)
+
+
+	-- ==========================================
+	-- TAB PET (AUTO EQUIP BEST, AUTO FUSE, AUTO PLACE EGG)
+	-- ==========================================
+	local function runEquipBestOnce()
+		local pgui = plr:FindFirstChild("PlayerGui")
+		local mainHud = pgui and pgui:FindFirstChild("MainHUD")
+		local root = mainHud and mainHud:FindFirstChild("Root")
+		local petPanel = root and root:FindFirstChild("PetPanel")
+		local bodyF = petPanel and petPanel:FindFirstChild("Body")
+		local equipBestBtn = bodyF and bodyF:FindFirstChild("EquipBest")
+		if not equipBestBtn then
+			statusLbl.Text = "Equip Best: tombol tidak ditemukan"
+			return false
+		end
+
+		clickGuiBtn(equipBestBtn)
+		statusLbl.Text = "Auto Equip Best: Selesai (Silent)"
+		return true
+	end
+
+	local function getMyPlot()
+		local plots = workspace:FindFirstChild("GameWorld") and workspace.GameWorld:FindFirstChild("Plots")
+		if not plots then return nil end
+		for _, plot in ipairs(plots:GetChildren()) do
+			local owner = plot:GetAttribute("OwnerId") or plot:GetAttribute("Owner") or plot:GetAttribute("UserId")
+			if owner ~= nil and (tonumber(owner) == plr.UserId or tostring(owner) == plr.Name) then
+				return plot
+			end
+		end
+		return nil
+	end
+
+	local function getBasePetToolName(toolName)
+		local clean = stripRichText(toolName)
+		local base = string.match(clean, "^(.-)%s*%([^%)]+%)$") or clean
+		return string.gsub(base, "^%s*(.-)%s*$", "%1")
+	end
+
+	local function isEggTool(tool)
+		if not tool or not tool:IsA("Tool") then return false end
+		local ln = string.lower(tool.Name)
+		return string.find(ln, "fused egg", 1, true) ~= nil or tool:GetAttribute("EggType") ~= nil or tool:GetAttribute("Fused") ~= nil
+	end
+
+	local function isPetTool(tool)
+		if not tool or not tool:IsA("Tool") then return false end
+		if isEggTool(tool) then return false end
+		local ln = string.lower(tool.Name)
+		if string.find(ln, "sword", 1, true) or string.find(ln, "bat", 1, true) or string.find(ln, "potion", 1, true) then
+			return false
+		end
+		return string.find(tool.Name, "KG", 1, true) ~= nil or tool:GetAttribute("PetUid") ~= nil or tool:GetAttribute("Species") ~= nil
+	end
+
+	local function findFuseUiRoot()
+		local pgui = plr:FindFirstChild("PlayerGui")
+		local mm = pgui and pgui:FindFirstChild("MainMenus")
+		local root = mm and mm:FindFirstChild("Root")
+		if not root or not root.Visible then return nil end
+		local header = root:FindFirstChild("Header")
+		local title = header and header:FindFirstChild("Title")
+		if title and title:IsA("TextLabel") and string.find(string.lower(title.Text), "fuse", 1, true) then
+			return root
+		end
+		if root:FindFirstChild("Slot1") and root:FindFirstChild("Slot2") and root:FindFirstChild("Slot3") then
+			return root
+		end
+		return nil
+	end
+
+	local function openFuseMachine()
+		local fRoot = findFuseUiRoot()
+		if fRoot then return fRoot end
+
+		local gw = workspace:FindFirstChild("GameWorld")
+		local fm = gw and gw:FindFirstChild("FuseMachine")
+		local anchor = fm and fm:FindFirstChild("PromptAnchor")
+		local prompt = anchor and anchor:FindFirstChild("OpenPrompt")
+		if not anchor or not prompt then
+			return nil
+		end
+
+		local hrp = getHrp()
+		local cf = findCFrame(anchor)
+		if hrp and cf and (cf.Position - hrp.Position).Magnitude > 14 then
+			validTp(cf * CFrame.new(0, 0, 4), function() return not act.autoFuse end)
+		end
+
+		pcall(function() prompt.MaxActivationDistance = 25 end)
+		triggerPrompt(prompt)
+		local t0 = os.clock()
+		while (os.clock() - t0) < 2.0 do
+			fRoot = findFuseUiRoot()
+			if fRoot then return fRoot end
+			task.wait(0.12)
+		end
+		return nil
+	end
+
+	local function runAutoFuseOnce()
+		local bp = plr:FindFirstChild("Backpack")
+		local ch = plr.Character
+		local hum = getHum()
+		if not bp or not ch or not hum then return false end
+
+		local groups = {}
+		local function collectTool(t)
+			if isPetTool(t) and t:GetAttribute("Locked") ~= true then
+				local base = getBasePetToolName(t.Name)
+				if base ~= "" then
+					if not groups[base] then groups[base] = {} end
+					table.insert(groups[base], t)
+				end
+			end
+		end
+		for _, t in ipairs(bp:GetChildren()) do collectTool(t) end
+		for _, t in ipairs(ch:GetChildren()) do collectTool(t) end
+
+		local targetName, targetList = nil, nil
+		for name, list in pairs(groups) do
+			if #list >= 3 then
+				targetName = name
+				targetList = list
+				break
+			end
+		end
+
+		if not targetList then
+			statusLbl.Text = "Auto Fuse: belum ada 3 pet kembar"
+			return false
+		end
+
+		local fRoot = openFuseMachine()
+		if not fRoot then
+			statusLbl.Text = "Auto Fuse: gagal buka Fuse Machine"
+			return false
+		end
+
+		statusLbl.Text = "Auto Fuse: Mengisi 3x " .. targetName
+		for i = 1, 3 do
+			if not act.autoFuse then return false end
+			local slot = fRoot:FindFirstChild("Slot" .. i)
+			local addBtn = slot and slot:FindFirstChild("Add")
+			local petTool = targetList[i]
+			if addBtn and petTool and petTool.Parent then
+				pcall(function() hum:EquipTool(petTool) end)
+				task.wait(0.12)
+				clickGuiBtn(addBtn)
+				task.wait(0.18)
+			end
+		end
+
+		local machine = fRoot:FindFirstChild("Machine")
+		local goBtn = machine and machine:FindFirstChild("Go")
+		if goBtn then
+			clickGuiBtn(goBtn)
+			statusLbl.Text = "Auto Fuse: Fused 3x " .. targetName .. "!"
+			task.wait(0.35)
+			return true
+		end
+		return false
+	end
+
+	local function runAutoPlaceEggOnce()
+		local bp = plr:FindFirstChild("Backpack")
+		local ch = plr.Character
+		local hum = getHum()
+		local hrp = getHrp()
+		if not bp or not ch or not hum or not hrp then return false end
+
+		local eggTool = nil
+		for _, t in ipairs(ch:GetChildren()) do
+			if isEggTool(t) then eggTool = t break end
+		end
+		if not eggTool then
+			for _, t in ipairs(bp:GetChildren()) do
+				if isEggTool(t) then eggTool = t break end
+			end
+		end
+		if not eggTool then
+			return false
+		end
+
+		local plot = getMyPlot()
+		if not plot then
+			statusLbl.Text = "Auto Place Egg: Plot tidak ditemukan"
+			return false
+		end
+
+		local penPets = plot:FindFirstChild("PenPets")
+		local targetPart = plot:FindFirstChild("Slot1") or plot:FindFirstChild("PenBoard") or plot
+		local cf = findCFrame(targetPart)
+		if cf and (cf.Position - hrp.Position).Magnitude > 22 then
+			statusLbl.Text = "Auto Place Egg: Menuju Plot..."
+			validTp(cf * CFrame.new(0, 2, 0), function() return not act.autoPlaceEgg end)
+		end
+
+		pcall(function() hum:EquipTool(eggTool) end)
+		task.wait(0.15)
+		pcall(function() eggTool:Activate() end)
+		if type(mouse1click) == "function" then
+			pcall(mouse1click)
+		end
+		if penPets then
+			local remAct = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes") and game:GetService("ReplicatedStorage").Remotes:FindFirstChild("Action")
+			if remAct and remAct:IsA("RemoteFunction") then
+				pcall(function() remAct:InvokeServer("PlaceEgg") end)
+			end
+		end
+		statusLbl.Text = "Auto Place Egg: " .. eggTool.Name
+		task.wait(0.35)
+		return true
+	end
+
+	local function shouldTriggerEquipBest()
+		local plot = getMyPlot()
+		local penPets = plot and plot:FindFirstChild("PenPets")
+		local placedUids = {}
+		local minPenIncome = math.huge
+		local penCount = 0
+
+		if penPets then
+			for _, pet in ipairs(penPets:GetChildren()) do
+				local uid = pet:GetAttribute("PetUid") or pet:GetAttribute("Uid")
+				local inc = tonumber(pet:GetAttribute("PetIncome"))
+				if uid ~= nil or inc ~= nil then
+					penCount += 1
+					if uid ~= nil then
+						placedUids[tostring(uid)] = true
+					end
+					if inc and inc < minPenIncome then
+						minPenIncome = inc
+					end
+				end
+			end
+		end
+		if penCount == 0 then
+			minPenIncome = 0
+		end
+
+		local pgui = plr:FindFirstChild("PlayerGui")
+		local mainHud = pgui and pgui:FindFirstChild("MainHUD")
+		local root = mainHud and mainHud:FindFirstChild("Root")
+		local petPanel = root and root:FindFirstChild("PetPanel")
+		local bodyF = petPanel and petPanel:FindFirstChild("Body")
+		local panel = bodyF and bodyF:FindFirstChild("Panel")
+		local headerP = panel and panel:FindFirstChild("Header")
+		local activeLbl = headerP and headerP:FindFirstChild("ActiveCount")
+
+		local activeCur, activeMax = nil, nil
+		if activeLbl and activeLbl:IsA("TextLabel") then
+			local a, b = string.match(stripRichText(activeLbl.Text), "(%d+)%s*/%s*(%d+)")
+			activeCur = tonumber(a)
+			activeMax = tonumber(b)
+		end
+
+		local _, _ = nil, nil
+		local byUid, _ = getPetPanelMap()
+		local maxBagIncome = 0
+		local bagCount = 0
+		for uid, entry in pairs(byUid) do
+			if not placedUids[tostring(uid)] then
+				bagCount += 1
+				if entry.income and entry.income > maxBagIncome then
+					maxBagIncome = entry.income
+				end
+			end
+		end
+
+		if bagCount == 0 then
+			return false
+		end
+		if activeCur and activeMax and activeCur < activeMax then
+			return true
+		end
+		return maxBagIncome > minPenIncome
+	end
+
+	local equipLoopSession = 0
+	addToggle(petPage, "Auto Equip Best", "autoEquipBest", function(on)
+		equipLoopSession += 1
+		local sid = equipLoopSession
+		if on then
+			statusLbl.Text = "Auto Equip Best ON"
+			task.spawn(function()
+				while act.autoEquipBest and equipLoopSession == sid do
+					if not act.autoTreadmill and not stealBusy then
+						local okChk, needEquip = pcall(shouldTriggerEquipBest)
+						if okChk and needEquip then
+							pcall(runEquipBestOnce)
+						end
+					end
+					task.wait(2.5)
+				end
+			end)
+		else
+			statusLbl.Text = "Auto Equip Best OFF"
+		end
+	end)
+
+	local fuseLoopSession = 0
+	addToggle(petPage, "Auto Fuse (3 Same Pets)", "autoFuse", function(on)
+		fuseLoopSession += 1
+		local sid = fuseLoopSession
+		if on then
+			statusLbl.Text = "Auto Fuse ON"
+			task.spawn(function()
+				while act.autoFuse and fuseLoopSession == sid do
+					if not act.autoTreadmill and not stealBusy then
+						pcall(runAutoFuseOnce)
+					end
+					task.wait(1.5)
+				end
+			end)
+		else
+			statusLbl.Text = "Auto Fuse OFF"
+		end
+	end)
+
+	local placeLoopSession = 0
+	addToggle(petPage, "Auto Place Fused Egg", "autoPlaceEgg", function(on)
+		placeLoopSession += 1
+		local sid = placeLoopSession
+		if on then
+			statusLbl.Text = "Auto Place Egg ON"
+			task.spawn(function()
+				while act.autoPlaceEgg and placeLoopSession == sid do
+					if not act.autoTreadmill and not stealBusy then
+						pcall(runAutoPlaceEggOnce)
+					end
+					task.wait(1.0)
+				end
+			end)
+		else
+			statusLbl.Text = "Auto Place Egg OFF"
+		end
+	end)
+
+	local function getMyTreadmillInfo()
+		local plot = getMyPlot()
+		if not plot then return nil, nil, nil end
+		local station = plot:FindFirstChild("TreadmillStation") or plot:FindFirstChild("TreadmillStation", true)
+		if station then
+			local trainPos = station:FindFirstChild("TrainingPosition", true)
+			local entryPart = station:FindFirstChild("EntryTrigger", true)
+			if trainPos and trainPos:IsA("BasePart") then
+				return trainPos.CFrame, entryPart, station
+			end
+			local cf = findCFrame(station)
+			if cf then return cf, entryPart, station end
+		end
+		return findCFrame(plot), nil, nil
+	end
+
+	local setBreakVisual = nil
+	local setTreadVisual = nil
+	local treadLoopSession = 0
+	setTreadVisual = addToggle(petPage, "Auto Treadmill (Priority)", "autoTreadmill", function(on)
+		treadLoopSession += 1
+		local sid = treadLoopSession
+		if on then
+			if act.autoBreak then
+				breakSession += 1
+			end
+			act.autoBreak = false
+			if setBreakVisual then setBreakVisual(false) end
+			statusLbl.Text = "Auto Treadmill ON"
+			task.spawn(function()
+				while act.autoTreadmill and treadLoopSession == sid do
+					if stealBusy then
+						task.wait(0.25)
+					else
+						local hrp = getHrp()
+						local hum = getHum()
+						local treadCf, entryPart, station = getMyTreadmillInfo()
+						local stopFn = function()
+							return (not act.autoTreadmill) or treadLoopSession ~= sid or stealBusy
+						end
+						if hrp and hum and hum.Health > 0 and treadCf then
+							local isTraining = (plr:GetAttribute("TrainingStation") == "Treadmill")
+								or (station and tonumber(station:GetAttribute("Occupant")) == plr.UserId)
+							if isTraining then
+								statusLbl.Text = "Auto Treadmill: Training..."
+								task.wait(0.35)
+							else
+								local standCf = treadCf * CFrame.new(0, 3.0, 0)
+								local dist = (hrp.Position - treadCf.Position).Magnitude
+								if dist > DIRECT_TP_DIST or hrp.Position.Z < BASE_Z_THRESHOLD then
+									statusLbl.Text = "Treadmill: Jauh -> Tween balik..."
+									tweenToCf(standCf, stopFn, STEAL_TWEEN_SPEED)
+									hrp = getHrp()
+								end
+								if hrp and not stopFn() then
+									hrp.AssemblyLinearVelocity = Vector3.zero
+									hrp.AssemblyAngularVelocity = Vector3.zero
+									hrp.CFrame = standCf
+									if entryPart and entryPart:IsA("BasePart") and type(firetouchinterest) == "function" then
+										pcall(firetouchinterest, hrp, entryPart, 0)
+										task.wait(0.05)
+										pcall(firetouchinterest, hrp, entryPart, 1)
+									end
+									statusLbl.Text = "Treadmill: Masuk ke EntryTrigger..."
+								end
+								task.wait(0.35)
+							end
+						else
+							task.wait(0.25)
+						end
+					end
+				end
+			end)
+		else
+			statusLbl.Text = "Auto Treadmill OFF"
+			task.spawn(function()
+				local hrp = getHrp()
+				local hum = getHum()
+				local _, _, station = getMyTreadmillInfo()
+				local onTread = (plr:GetAttribute("TrainingStation") == "Treadmill")
+					or (station and tonumber(station:GetAttribute("Occupant")) == plr.UserId)
+				if onTread and hrp and hum and hum.Health > 0 then
+					pcall(function() hum.Jump = true end)
+					local exitPart = station and station:FindFirstChild("ExitPosition", true)
+					if exitPart and exitPart:IsA("BasePart") then
+						pcall(function() hum:MoveTo(exitPart.Position) end)
+						task.wait(0.25)
+						if plr:GetAttribute("TrainingStation") == "Treadmill" then
+							hrp.AssemblyLinearVelocity = Vector3.zero
+							hrp.CFrame = exitPart.CFrame * CFrame.new(0, 3.2, 0)
+						end
+					else
+						pcall(function() hum:Move(Vector3.new(0, 0, 1), false) end)
+						task.wait(0.25)
+						pcall(function() hum:Move(Vector3.zero, false) end)
+					end
+				end
+			end)
+		end
+	end)
+
+
+	-- ==========================================
+	-- LOGIKA SLAY (AUTO STEAL & AUTO BREAK)
+	-- ==========================================
+	local function isAnyStealActive()
+		return act.autoSteal or act.stealByIndex
+	end
+
+	local function getMissingIndexSnapshot()
+		local missingMap = {}
+		local missingCount = 0
+		local totalCount = 0
+		local mainMenus = pgui:FindFirstChild("MainMenus")
+		local root = mainMenus and mainMenus:FindFirstChild("Root")
+		local indexMenu = root and root:FindFirstChild("IndexMenu")
+		local panel = indexMenu and indexMenu:FindFirstChild("Panel")
+		local body = panel and panel:FindFirstChild("Body")
+		local inset = body and body:FindFirstChild("Inset")
+		local zones = inset and inset:FindFirstChild("Zones")
+		if not zones then
+			return missingMap, 0, 0
+		end
+		for _, zoneFrame in ipairs(zones:GetChildren()) do
+			local petsFrame = zoneFrame:FindFirstChild("Pets")
+			if petsFrame then
+				for _, card in ipairs(petsFrame:GetChildren()) do
+					if card:IsA("GuiButton") then
+						totalCount += 1
+						local pname = card:FindFirstChild("PetName")
+						local art = card:FindFirstChild("Art")
+						local isLocked = false
+						if pname and pname:IsA("TextLabel") and pname.Text == "???" then
+							isLocked = true
+						elseif art and art:IsA("ImageLabel") then
+							local c = art.ImageColor3
+							if c.R < 0.08 and c.G < 0.08 and c.B < 0.08 then
+								isLocked = true
+							end
+						end
+						if isLocked then
+							missingMap[string.lower(card.Name)] = true
+							missingCount += 1
+						end
+					end
+				end
+			end
+		end
+		return missingMap, missingCount, totalCount
+	end
+
+	local function isMissingFromIndex(eggModel, info)
+		local missingMap, _, totalCount = getMissingIndexSnapshot()
+		if totalCount == 0 then
+			return false
+		end
+		local pid = (info and info.petId) or ""
+		if pid == "" then
+			local attrPid = eggModel:GetAttribute("PetId")
+			if type(attrPid) == "string" then
+				pid = stripRichText(attrPid)
+			end
+		end
+		if pid == "" then
+			return false
+		end
+		return missingMap[string.lower(pid)] == true
+	end
+
+	local function stealTargetAllowed(eggModel)
+		local info = getEggInfo(eggModel)
+		if not areaAllowed(info.zone) then
+			return false, info
+		end
+		if act.stealByIndex then
+			if isMissingFromIndex(eggModel, info) then
+				return true, info
+			end
+			if filterState.minIncome > 0 and info.income >= filterState.minIncome then
+				return true, info
+			end
+			return false, info
+		end
+		return petMatchesFilter(info), info
+	end
+
+	local function isMotherChasing(m)
+		local mode = string.lower(tostring(m:GetAttribute("Mode") or ""))
+		local alert = tostring(m:GetAttribute("Alert") or "")
+		local anim = string.lower(tostring(m:GetAttribute("Anim") or ""))
+		return mode == "chase" or alert ~= "" or anim == "run"
+	end
+
+	local function getMothersList()
+		local list = {}
+		local gw = workspace:FindFirstChild("GameWorld")
+		local grove = gw and gw:FindFirstChild("GuardianGrove")
+		if not grove then return list end
+		for _, m in ipairs(grove:GetChildren()) do
+			if m.Name == "Mother" and isMotherChasing(m) then
+				local root = m:FindFirstChild("Root")
+				if root and root:IsA("BasePart") then
+					list[#list + 1] = {
+						pos = root.Position,
+						top = tonumber(m:GetAttribute("Top")) or 25,
+						mode = tostring(m:GetAttribute("Mode") or ""),
+						chaseSpeed = tonumber(m:GetAttribute("ChaseSpeed")) or 0,
+						title = tostring(m:GetAttribute("Title") or "Mother"),
+					}
+				end
+			end
+		end
+		return list
+	end
+
+	local function getNearestMotherTo(pos)
+		local nearest, bestDist = nil, math.huge
+		for _, m in ipairs(getMothersList()) do
+			local dx = m.pos.X - pos.X
+			local dz = m.pos.Z - pos.Z
+			local d = math.sqrt(dx * dx + dz * dz)
+			if d < bestDist then
+				bestDist = d
+				nearest = m
+			end
+		end
+		return nearest, bestDist
+	end
+
+	local function getAdaptiveStealSpeed(targetZone, destZ)
+		local hum = getHum()
+		local walkSpd = (hum and hum.WalkSpeed and hum.WalkSpeed > 0) and hum.WalkSpeed or 16
+		-- Saat steal pet sedikit dinaikkan di atas 79% normal -> 82% (86% saat Mother dekat)
+		local safeSpd = walkSpd * 0.82
+		local hrpNow = getHrp()
+		if hrpNow then
+			local _, nearDist = getNearestMotherTo(hrpNow.Position)
+			if nearDist < 55 then
+				safeSpd = math.max(safeSpd, math.min(walkSpd * 0.86, 360))
+			end
+			local dz = math.abs((destZ or hrpNow.Position.Z) - hrpNow.Position.Z)
+			if dz < 90 then
+				safeSpd = math.min(safeSpd, math.max(12, walkSpd * 0.75))
+			end
+		end
+		return math.clamp(math.floor(safeSpd), 12, 390)
+	end
+
+	local function getSafeFlyY(curZ, destZ)
+		local hrpNow = getHrp()
+		if hrpNow then
+			local nearM, nearDist = getNearestMotherTo(hrpNow.Position)
+			if nearM and nearDist < 45 then
+				return math.clamp(math.ceil((nearM.top or 25) + 4), 10, 32)
+			end
+		end
+		-- Default low-hover (Y ~ 10.0 setelah +3 di tweenRawCf) untuk menghindari bonk/bat player lain
+		return 7
+	end
+
+	local function computeMotherAvoidOffset(curPos, destPos, baseFlyY)
+		local targetX = destPos.X
+		local targetY = baseFlyY
+		local dodging = false
+		if curPos.Z > 0 then
+			return targetX, targetY, false
+		end
+		local curZone = resolveZoneFromZ(curPos.Z)
+		if not areaAllowed(curZone) then
+			return targetX, targetY, false
+		end
+		local mothers = getMothersList()
+		local avoidRadius = 65
+
+		for _, m in ipairs(mothers) do
+			local dx = curPos.X - m.pos.X
+			local dz = curPos.Z - m.pos.Z
+			local xzDist = math.sqrt(dx * dx + dz * dz)
+			if xzDist < avoidRadius then
+				dodging = true
+				-- 1. Belok samping menjauhi X Mother yang mengejar (arena aman X: -88 s/d +88)
+				local pushDir = (dx >= 0) and 1 or -1
+				if math.abs(dx) < 3 then
+					pushDir = (m.pos.X >= 0) and -1 or 1
+				end
+				local safeX = math.clamp(m.pos.X + pushDir * 52, -88, 88)
+				targetX = safeX
+				-- 2. Naikkan ketinggian sementara jika Top Mother masih di bawah batas aman server (Y <= 76)
+				if (m.top + 6) <= 76 then
+					targetY = math.max(targetY, math.clamp(m.top + 6, baseFlyY, 76))
+				end
+			end
+		end
+		return targetX, targetY, dodging
+	end
+
+	local function tweenStealAvoidMother(targetCf, shouldStopFn, speedStuds, holdSec, baseFlyY, avoidMother)
+		local hrp = getHrp()
+		if not hrp or not targetCf then
+			setTpPad(nil)
+			setCharNoclip(false)
+			return false
+		end
+		if shouldStopFn and shouldStopFn() then
+			setTpPad(nil)
+			setCharNoclip(false)
+			return false
+		end
+
+		local finalDest = Vector3.new(targetCf.Position.X, math.max(targetCf.Position.Y + 3, 4), targetCf.Position.Z)
+		local spd = speedStuds or STEAL_TWEEN_SPEED
+		local flyY = (baseFlyY or 7) + 3
+		setCharNoclip(true)
+		setTpPad(hrp.Position)
+
+		local prevPos = hrp.Position
+		local prevRem = (finalDest - prevPos).Magnitude
+		local aborted = false
+
+		while true do
+			if shouldStopFn and shouldStopFn() then
+				aborted = true
+				break
+			end
+			local curH = getHrp()
+			if not curH or not curH.Parent then
+				aborted = true
+				break
+			end
+
+			local curPos = curH.Position
+			local curRem = (finalDest - curPos).Magnitude
+			if curRem <= 4.5 then
+				break
+			end
+
+			-- Deteksi rollback server (> 45 stud mundur tiba-tiba)
+			if (curRem - prevRem) > 45 and (curPos - prevPos).Magnitude > 45 then
+				aborted = true
+				break
+			end
+			prevPos = curPos
+			prevRem = curRem
+
+			local dt = RunService.Heartbeat:Wait()
+			dt = math.min(dt, 0.04)
+
+			local xzToFinal = Vector3.new(finalDest.X - curPos.X, 0, finalDest.Z - curPos.Z).Magnitude
+			local desiredX, desiredY, dodging = finalDest.X, flyY, false
+			if avoidMother then
+				desiredX, desiredY, dodging = computeMotherAvoidOffset(curPos, finalDest, flyY)
+			end
+			if xzToFinal <= 18 and not dodging then
+				desiredX = finalDest.X
+				desiredY = finalDest.Y
+			end
+
+			local stepTarget = Vector3.new(desiredX, desiredY, finalDest.Z)
+			local delta = stepTarget - curPos
+			local dMag = delta.Magnitude
+			if dMag > 0.05 then
+				local moveDist = math.min(dMag, spd * dt)
+				local nextPos = curPos + (delta / dMag) * moveDist
+				curH.AssemblyLinearVelocity = Vector3.zero
+				curH.AssemblyAngularVelocity = Vector3.zero
+				curH.CFrame = CFrame.new(nextPos)
+				setTpPad(nextPos)
+			end
+		end
+
+		if aborted or (shouldStopFn and shouldStopFn()) then
+			hrp = getHrp()
+			if hrp and hrp.Parent then
+				hrp.Anchored = false
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end
+			setTpPad(nil)
+			setCharNoclip(false)
+			return false
+		end
+
+		if holdSec == nil or holdSec > 0 then
+			forceStopAtDest(finalDest, holdSec or 0.25, shouldStopFn)
+		else
+			hrp = getHrp()
+			if hrp and hrp.Parent then
+				hrp.Anchored = false
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				hrp.CFrame = CFrame.new(finalDest)
+			end
+		end
+		setTpPad(nil)
+		setCharNoclip(false)
+
+		hrp = getHrp()
+		if not hrp then return false end
+		local diff = hrp.Position - finalDest
+		return Vector3.new(diff.X, diff.Y * 0.5, diff.Z).Magnitude <= 22
+	end
+
+	local function stealEgg(eggModel, prompt)
+		if stealBusy or not isAnyStealActive() then return end
+		if not eggModel or not eggModel.Parent or not prompt or not prompt.Parent then return end
+		if not prompt.Enabled or not isPickUpPrompt(prompt) then return end
+		-- hanya curi pet yang muncul setelah egg pecah (abaikan egg yang masih punya HP > 0)
+		if eggModel:GetAttribute("EggType") ~= nil and (tonumber(eggModel:GetAttribute("HP")) or 0) > 0 then
+			return
+		end
+
+		local okFilter, info = stealTargetAllowed(eggModel)
+		if not okFilter then return end
+
+		stealBusy = true
+		-- Tunggu sebentar agar tween Auto Break benar-benar berhenti & tidak bertabrakan
+		local waitBreak = os.clock() + 0.25
+		while breakTweenActive and os.clock() < waitBreak do
+			RunService.Heartbeat:Wait()
+		end
+
+		local safeCf = getSafeZoneCFrame()
+
+		local lastDroppedCf = findCFrame(eggModel)
+		local okSteal, errSteal = pcall(function()
+		for attempt = 1, 8 do
+			if not isAnyStealActive() or not eggModel.Parent or not prompt.Parent then break end
+			waitIfRubberbandPaused()
+
+			local targetCf = findCFrame(eggModel) or lastDroppedCf
+			if not targetCf then break end
+			lastDroppedCf = targetCf
+
+			local stopFn = function() return not isAnyStealActive() end
+			local stopToEgg = function()
+				return (not isAnyStealActive()) or (not eggModel.Parent) or (not prompt.Parent) or (not prompt.Enabled)
+			end
+			local hrpNow = getHrp()
+			local goSpeed = getAdaptiveStealSpeed(info.zone, targetCf.Position.Z)
+			local flyYGo = getSafeFlyY(hrpNow and hrpNow.Position.Z or 0, targetCf.Position.Z)
+			statusLbl.Text = string.format("Steal [%s • %ds/s • Y%d] %s (%d/5)", info.zone ~= "" and info.zone or "?", goSpeed, flyYGo, eggModel.Name, attempt)
+
+			-- Jika Mother sedang tepat di atas pet (< 22 stud), tunggu sebentar di jarak aman agar tidak kena swat
+			local _, mDist = getNearestMotherTo(targetCf.Position)
+			if mDist < 22 then
+				statusLbl.Text = string.format("Steal [Hindari Mother %.0f] %s...", mDist, eggModel.Name)
+				local waitUntil = os.clock() + 2.2
+				while os.clock() < waitUntil and not stopToEgg() do
+					local _, dNow = getNearestMotherTo(targetCf.Position)
+					if dNow >= 25 then break end
+					task.wait(0.15)
+				end
+			end
+			local okTp = tweenStealAvoidMother(targetCf, stopToEgg, function() return getAdaptiveStealSpeed(info.zone, targetCf.Position.Z) end, 0.08, flyYGo, true)
+			if not okTp then
+				if stopFn() or not eggModel.Parent or not prompt.Parent or not prompt.Enabled then break end
+				triggerRubberbandPause("tween-go")
+				continue
+			end
+
+			task.wait(0.08)
+			pcall(function() prompt.MaxActivationDistance = 25 end)
+			triggerPrompt(prompt)
+			task.wait(0.15)
+
+			local droppedMidway = false
+			local function checkDroppedMidway()
+				if not isAnyStealActive() then return true end
+				if eggModel.Parent and prompt.Parent and prompt.Enabled and isPickUpPrompt(prompt) then
+					local ch = plr.Character
+					if not (ch and eggModel:IsDescendantOf(ch)) then
+						local cfNow = findCFrame(eggModel)
+						if not cfNow or cfNow.Position.Z <= 5 then
+							droppedMidway = true
+							lastDroppedCf = cfNow or lastDroppedCf
+							return true
+						end
+					end
+				end
+				return false
+			end
+
+			local curH = getHrp()
+			local backSpeed = getAdaptiveStealSpeed(info.zone, safeCf.Position.Z)
+			local flyYBack = getSafeFlyY(curH and curH.Position.Z or targetCf.Position.Z, safeCf.Position.Z)
+			statusLbl.Text = string.format("Steal -> SafeZone (%ds/s • Y%d)...", backSpeed, flyYBack)
+
+			local okBack = tweenStealAvoidMother(safeCf, checkDroppedMidway, function() return getAdaptiveStealSpeed(info.zone, safeCf.Position.Z) end, 0.35, flyYBack, false)
+			if droppedMidway and isAnyStealActive() then
+				statusLbl.Text = "Pet jatuh! Kembali ambil " .. eggModel.Name
+				task.wait(0.15)
+				continue
+			end
+			if not okBack and isAnyStealActive() then
+				triggerRubberbandPause("tween-back")
+				backSpeed = getAdaptiveStealSpeed(info.zone, safeCf.Position.Z)
+				local flyYRetry = getSafeFlyY(0, safeCf.Position.Z)
+				okBack = tweenStealAvoidMother(safeCf, checkDroppedMidway, function() return getAdaptiveStealSpeed(info.zone, safeCf.Position.Z) end, 0.35, flyYRetry, false)
+				if droppedMidway and isAnyStealActive() then
+					statusLbl.Text = "Pet jatuh! Kembali ambil " .. eggModel.Name
+					task.wait(0.15)
+					continue
+				end
+			end
+			if okBack then
+				task.wait(0.25)
+				local eggCfNow = eggModel.Parent and findCFrame(eggModel) or nil
+				local delivered = (not prompt.Parent)
+					or (not prompt:IsDescendantOf(workspace))
+					or (not prompt.Enabled)
+					or (not eggModel.Parent)
+					or (plr.Character and eggModel:IsDescendantOf(plr.Character))
+					or (eggCfNow and eggCfNow.Position.Z > 5)
+				if delivered then
+					statusLbl.Text = "Stole Pet: " .. eggModel.Name
+					break
+				end
+			end
+		end
+
+		end)
+		if not okSteal then
+			statusLbl.Text = "Steal err: " .. tostring(errSteal):sub(1, 45)
+		end
+		stealBusy = false
+	end
+
+	local function isHeldByPlayer(model)
+		if not model then return false end
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p.Character and model:IsDescendantOf(p.Character) then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function canStealCandidate(eggModel, prompt)
+		if not eggModel or not eggModel.Parent or not prompt or not prompt.Parent then return false end
+		if not prompt.Enabled or not isPickUpPrompt(prompt) then return false end
+		if eggModel:GetAttribute("EggType") ~= nil and (tonumber(eggModel:GetAttribute("HP")) or 0) > 0 then
+			return false
+		end
+		if isHeldByPlayer(eggModel) then return false end
+		local cf = findCFrame(eggModel)
+		if cf and cf.Position.Z > BASE_Z_THRESHOLD then
+			return false
+		end
+		local okFilter = stealTargetAllowed(eggModel)
+		return okFilter
+	end
+
+	local function resolveStealTarget(prompt)
+		if not prompt or not prompt.Parent then return nil end
+		local cur = prompt.Parent
+		local lastValid = nil
+		while cur and cur ~= workspace do
+			local pName = cur.Parent and cur.Parent.Name or ""
+			if pName == "Eggs" or pName == "DroppedPets" then
+				return cur
+			end
+			if cur:IsA("Model") and cur.Name ~= "GuardianGrove" and cur.Name ~= "GameWorld" then
+				lastValid = cur
+			end
+			cur = cur.Parent
+		end
+		return lastValid
+	end
+
+	local trackedPrompts = {}
+	local function hookPrompt(prompt)
+		if trackedPrompts[prompt] or not isPickUpPrompt(prompt) then return end
+		trackedPrompts[prompt] = true
+
+		local function checkAndSteal()
+			if not isAnyStealActive() or stealBusy or not prompt.Enabled then return end
+			local eggModel = resolveStealTarget(prompt)
+			if eggModel and canStealCandidate(eggModel, prompt) then
+				task.spawn(stealEgg, eggModel, prompt)
+			end
+		end
+
+		prompt:GetPropertyChangedSignal("Enabled"):Connect(checkAndSteal)
+		if prompt.Enabled then
+			checkAndSteal()
+		end
+	end
+
+	local function scanAllPrompts()
+		local roots = {}
+		local gg = getGuardianGroveFolder()
+		local eggs = getEggsFolder()
+		local dropped = gg and gg:FindFirstChild("DroppedPets")
+		local gw = workspace:FindFirstChild("GameWorld")
+		local gwDropped = gw and gw:FindFirstChild("DroppedPets")
+		if dropped then table.insert(roots, dropped) end
+		if gwDropped and gwDropped ~= dropped then table.insert(roots, gwDropped) end
+		if eggs then table.insert(roots, eggs) end
+		if #roots == 0 and gg then table.insert(roots, gg) end
+
+		local bestEgg, bestPrompt, bestScore = nil, nil, -1
+		local seenPrompt = {}
+		for _, folder in ipairs(roots) do
+			for _, desc in ipairs(folder:GetDescendants()) do
+				if desc:IsA("ProximityPrompt") and not seenPrompt[desc] then
+					seenPrompt[desc] = true
+					hookPrompt(desc)
+					if isAnyStealActive() and not stealBusy and desc.Enabled and isPickUpPrompt(desc) then
+						local eggModel = resolveStealTarget(desc)
+						if eggModel and canStealCandidate(eggModel, desc) then
+							local info = getEggInfo(eggModel)
+							local score = tonumber(info.income) or 0
+							if score > bestScore then
+								bestScore = score
+								bestEgg = eggModel
+								bestPrompt = desc
+							end
+						end
+					end
+				end
+			end
+		end
+
+		if bestEgg and bestPrompt and isAnyStealActive() and not stealBusy then
+			task.spawn(stealEgg, bestEgg, bestPrompt)
+		end
+	end
+
+	local function hasStealableCandidate()
+		if not isAnyStealActive() then return false end
+		local gg = getGuardianGroveFolder()
+		local eggs = getEggsFolder()
+		local dropped = gg and gg:FindFirstChild("DroppedPets")
+		local gw = workspace:FindFirstChild("GameWorld")
+		local gwDropped = gw and gw:FindFirstChild("DroppedPets")
+		local roots = {}
+		if dropped then table.insert(roots, dropped) end
+		if gwDropped and gwDropped ~= dropped then table.insert(roots, gwDropped) end
+		if eggs then table.insert(roots, eggs) end
+		for _, folder in ipairs(roots) do
+			for _, desc in ipairs(folder:GetDescendants()) do
+				if desc:IsA("ProximityPrompt") and desc.Enabled and isPickUpPrompt(desc) then
+					local eggModel = resolveStealTarget(desc)
+					if eggModel and canStealCandidate(eggModel, desc) then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local stealScanSession = 0
+	local function startRealtimeStealScanner()
+		stealScanSession += 1
+		local sid = stealScanSession
+		task.spawn(function()
+			while isAnyStealActive() and stealScanSession == sid do
+				if not stealBusy then
+					scanAllPrompts()
+				end
+				task.wait(0.25)
+			end
+		end)
+	end
+
+	task.spawn(function()
+		local folder = getGuardianGroveFolder() or getEggsFolder()
+		if folder then
+			scanAllPrompts()
+			folder.DescendantAdded:Connect(function(desc)
+				if desc:IsA("ProximityPrompt") then
+					hookPrompt(desc)
+				end
+			end)
+		end
+	end)
+
+	local function findNearestFilteredEgg(hrp)
+		local folder = getEggsFolder()
+		if not folder then return nil end
+		local best, bestD = nil, math.huge
+		for _, e in ipairs(folder:GetChildren()) do
+			if e:IsA("Model") and eggAlive(e) then
+				local zone = tostring(e:GetAttribute("ZoneId") or e:GetAttribute("Zone") or e:GetAttribute("Area") or "")
+				local cf = findCFrame(e)
+				if zone == "" and cf then
+					zone = resolveZoneFromZ(cf.Position.Z)
+				end
+				if areaAllowed(zone) and cf then
+					local d = (cf.Position - hrp.Position).Magnitude
+					if d < bestD then
+						bestD = d
+						best = e
+					end
+				end
+			end
+		end
+		return best
+	end
+
+
+
+	local function getFirstSelectedArea()
+		for _, a in ipairs(AREAS) do
+			if selectedAreas[a.id] then
+				return a
+			end
+		end
+		return nil
+	end
+
+	local function breakLoop(sid)
+		local lastTarget = nil
+		local sameTargetCount = 0
+
+		while act.autoBreak and breakSession == sid do
+			waitIfRubberbandPaused()
+			if stealBusy or act.autoTreadmill or hasStealableCandidate() then
+				if isAnyStealActive() and not stealBusy then
+					scanAllPrompts()
+				end
+				task.wait(0.2)
+			else
+				local hrp = getHrp()
+				local hum = getHum()
+				if not hrp or not hum or hum.Health <= 0 or hum.Health < hum.MaxHealth then
+					RunService.Heartbeat:Wait()
+				else
+					local egg = findNearestFilteredEgg(hrp)
+					if not egg then
+						statusLbl.Text = "Auto Break: no matching egg"
+						task.wait(1.2)
+					else
+						if egg == lastTarget then
+							sameTargetCount += 1
+						else
+							lastTarget = egg
+							sameTargetCount = 1
+						end
+
+						if sameTargetCount >= 3 then
+							statusLbl.Text = "Target stuck, ganti target..."
+							lastTarget = nil
+							sameTargetCount = 0
+							task.wait(0.5)
+						else
+							local cf = findCFrame(egg)
+							if cf then
+								local radius = tonumber(egg:GetAttribute("HitRadius")) or 4
+								local zoneTag = tostring(egg:GetAttribute("ZoneId") or "")
+								local destCf = cf * CFrame.new(0, 0, radius)
+								local stopFn = function()
+									return (not act.autoBreak) or stealBusy or act.autoTreadmill or breakSession ~= sid or hasStealableCandidate()
+								end
+								local lastSwingAt = 0
+								local function swingWhileLocked()
+									if not egg.Parent or not eggAlive(egg) then return end
+									local now = os.clock()
+									if (now - lastSwingAt) < SLAY_HIT_WAIT then return end
+									lastSwingAt = now
+									local curHum = getHum()
+									local tool = getWeapon()
+									if curHum and curHum.Health > 0 then
+										if (not tool) or isBatOrNonSword(tool) then
+											local slot1Btn = getHotbarSlot1Name()
+											if slot1Btn and type(getconnections) == "function" then
+												pcall(function()
+													local c = getconnections(slot1Btn.Activated)
+													if c and c[1] then c[1]:Fire() end
+												end)
+											end
+											tool = getWeapon()
+										end
+										if tool then
+											if tool.Parent ~= plr.Character then
+												pcall(function() curHum:EquipTool(tool) end)
+											end
+											pcall(function() tool:Activate() end)
+										end
+									end
+								end
+
+								statusLbl.Text = string.format("Tween -> %s (%s)", egg.Name, zoneTag)
+								breakTweenActive = true
+								local okTp = tweenToCf(destCf, stopFn, STEAL_TWEEN_SPEED, 2.0, swingWhileLocked)
+								breakTweenActive = false
+								local hitRb = (not okTp) and (not stopFn())
+
+								if hitRb then
+									triggerRubberbandPause("break")
+								elseif not okTp then
+									task.wait(0.2)
+								elseif okTp then
+									local lastHp = tonumber(egg:GetAttribute("HP")) or 0
+									local lastHpTime = os.clock()
+									statusLbl.Text = string.format("Breaking %s (%s)", egg.Name, zoneTag)
+
+									while act.autoBreak and breakSession == sid and not stealBusy and not act.autoTreadmill and egg.Parent and eggAlive(egg) do
+										waitIfRubberbandPaused()
+										hrp = getHrp()
+										hum = getHum()
+										if not hrp or not hum or hum.Health <= 0 then break end
+
+										local curCf = findCFrame(egg)
+										if curCf and (curCf.Position - hrp.Position).Magnitude > (radius + 6) then
+											breakTweenActive = true
+											local okChase = tweenToCf(curCf * CFrame.new(0, 0, radius), stopFn, STEAL_TWEEN_SPEED, 2.0, swingWhileLocked)
+											breakTweenActive = false
+											if not okChase and not stopFn() then
+												triggerRubberbandPause("chase")
+												break
+											end
+										end
+
+										local tool = getWeapon()
+										if tool then
+											if tool.Parent ~= plr.Character then
+												pcall(function() hum:EquipTool(tool) end)
+											end
+											pcall(function() tool:Activate() end)
+										end
+
+										local curHp = tonumber(egg:GetAttribute("HP")) or 0
+										if curHp < lastHp then
+											lastHp = curHp
+											lastHpTime = os.clock()
+										elseif (os.clock() - lastHpTime) >= SLAY_STUCK_SEC then
+											statusLbl.Text = "Egg HP stuck 7s, pindah target..."
+											break
+										end
+
+										task.wait(SLAY_HIT_WAIT)
+									end
+
+									task.wait(SLAY_POST_EGG_MIN + math.random() * (SLAY_POST_EGG_MAX - SLAY_POST_EGG_MIN))
+									if isAnyStealActive() and not stealBusy then
+										scanAllPrompts()
+										task.wait(0.15)
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		if not act.autoBreak then
+			statusLbl.Text = "Auto Break OFF"
+		end
+	end
+
+	local function shellLoop()
+		while act.shellMagnet do
+			if not act.autoTreadmill and not stealBusy then
+				local hrp = getHrp()
+				local folder = getEggsFolder()
+				if hrp and folder and type(fireproximityprompt) == "function" then
+				for _, e in ipairs(folder:GetChildren()) do
+					if not act.shellMagnet then break end
+					if e:IsA("Model") then
+						local info = getEggInfo(e)
+						if areaAllowed(info.zone) then
+							local shell = e:FindFirstChild("Shell")
+							local pp = shell and shell:FindFirstChildOfClass("ProximityPrompt")
+							if pp and pp.Enabled and isPickUpPrompt(pp) and shell:IsA("BasePart") and (shell.Position - hrp.Position).Magnitude <= SHELL_RANGE then
+								pcall(function() pp.MaxActivationDistance = SHELL_RANGE + 10 end)
+								pcall(fireproximityprompt, pp)
+							end
+						end
+					end
+				end
+				end
+			end
+			task.wait(0.35)
+		end
+	end
+
+	local function tpBesideSwordShop(stopFn)
+		local hrp = getHrp()
+		if not hrp or hrp.Position.Z <= 5 then
+			return
+		end
+		local shopCf = getSwordShopSideCFrame()
+		statusLbl.Text = "Tween -> Sebelah Sword Shop..."
+		local okTp = tweenToCf(shopCf, stopFn, STEAL_TWEEN_SPEED)
+		if not okTp and not (stopFn and stopFn()) then
+			triggerRubberbandPause("shop")
+			tweenToCf(shopCf, stopFn, STEAL_TWEEN_SPEED)
+		elseif okTp then
+			statusLbl.Text = "Di sebelah Sword Shop (GearStall)"
+		end
+	end
+
+	-- ==========================================
+	-- ISI TAB SLAY
+	-- ==========================================
+	addToggle(slayPage, "Auto Steal (Priority)", "autoSteal", function(on)
+		if on then
+			statusLbl.Text = "Auto Steal ON (Realtime Scan)"
+			startRealtimeStealScanner()
+			task.spawn(function()
+				if not act.autoTreadmill and not act.autoBreak then
+					tpBesideSwordShop(function() return (not isAnyStealActive()) or act.autoTreadmill or act.autoBreak end)
+				end
+				if isAnyStealActive() then
+					statusLbl.Text = act.stealByIndex and "Auto Steal Index ON" or "Auto Steal ON (Realtime Scan)"
+					scanAllPrompts()
+				end
+			end)
+		else
+			if not isAnyStealActive() then
+				stealScanSession += 1
+				stealBusy = false
+						statusLbl.Text = "Auto Steal OFF"
+			else
+				statusLbl.Text = "Auto Steal Index tetap aktif"
+				scanAllPrompts()
+			end
+		end
+	end)
+
+	setBreakVisual = addToggle(slayPage, "Auto Break Eggs", "autoBreak", function(on)
+		breakSession += 1
+		local sid = breakSession
+		if on then
+			local wasTreadmill = act.autoTreadmill or (plr:GetAttribute("TrainingStation") == "Treadmill")
+			if act.autoTreadmill then
+				treadLoopSession += 1
+			end
+			act.autoTreadmill = false
+			if setTreadVisual then setTreadVisual(false) end
+			rubberbandPausedUntil = 0
+			if not act.autoSteal then
+				stealBusy = false
+			end
+			task.spawn(function()
+				local stopFn = function() return (not act.autoBreak) or stealBusy or act.autoTreadmill or breakSession ~= sid end
+				if not act.autoBreak or breakSession ~= sid then return end
+
+				local hrp = getHrp()
+				local hum = getHum()
+				if wasTreadmill and hrp and hum and hum.Health > 0 then
+					statusLbl.Text = "Auto Break ON • Keluar Treadmill..."
+					pcall(function() hum.Jump = true end)
+					local _, _, station = getMyTreadmillInfo()
+					local exitPart = station and station:FindFirstChild("ExitPosition", true)
+					if exitPart and exitPart:IsA("BasePart") then
+						pcall(function() hum:MoveTo(exitPart.Position) end)
+						task.wait(0.25)
+						if plr:GetAttribute("TrainingStation") == "Treadmill" then
+							hrp.AssemblyLinearVelocity = Vector3.zero
+							hrp.CFrame = exitPart.CFrame * CFrame.new(0, 3.2, 0)
+						end
+					else
+						pcall(function() hum:Move(Vector3.new(0, 0, 1), false) end)
+						task.wait(0.25)
+						pcall(function() hum:Move(Vector3.zero, false) end)
+					end
+				end
+
+				hrp = getHrp()
+				if hrp and hrp.Position.Z > BASE_Z_THRESHOLD and not stealBusy and not hasStealableCandidate() then
+					local egg = findNearestFilteredEgg(hrp)
+					if egg then
+						local cf = findCFrame(egg)
+						if cf then
+							local radius = tonumber(egg:GetAttribute("HitRadius")) or 4
+							statusLbl.Text = "Tween -> " .. egg.Name
+							breakTweenActive = true
+							tweenToCf(cf * CFrame.new(0, 0, radius), stopFn, STEAL_TWEEN_SPEED)
+							breakTweenActive = false
+						end
+					else
+						local selArea = getFirstSelectedArea()
+						if selArea then
+							statusLbl.Text = "Tween -> Area " .. selArea.id
+							breakTweenActive = true
+							tweenToCf(getAreaCFrame(selArea.id, selArea.z), stopFn, STEAL_TWEEN_SPEED)
+							breakTweenActive = false
+							task.wait(0.25)
+						end
+					end
+				end
+
+				if act.autoBreak and breakSession == sid then
+					statusLbl.Text = "Auto Break ON"
+					breakLoop(sid)
+				end
+			end)
+		else
+			statusLbl.Text = "Auto Break OFF"
+		end
+	end)
+
+	addToggle(slayPage, "Shell Magnet (Range 40)", "shellMagnet", function(on)
+		if on then
+			statusLbl.Text = "Shell Magnet ON"
+			task.spawn(shellLoop)
+		else
+			statusLbl.Text = "Shell Magnet OFF"
+		end
+	end)
+
+	local HIDE_ALIAS = "VeronUser"
+	local hideConns = {}
+	local origTextMap = setmetatable({}, {__mode = "k"})
+
+	local function escapePat(s)
+		return (string.gsub(tostring(s or ""), "([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"))
+	end
+
+	local function maskTextValue(txt)
+		local out = tostring(txt or "")
+		if plr.DisplayName ~= "" then
+			out = string.gsub(out, escapePat(plr.DisplayName), HIDE_ALIAS)
+		end
+		if plr.Name ~= "" then
+			out = string.gsub(out, escapePat(plr.Name), HIDE_ALIAS)
+		end
+		return out
+	end
+
+	local function applyMaskToLabel(inst)
+		if not act.hideUsername then return end
+		if not (inst:IsA("TextLabel") or inst:IsA("TextButton")) then return end
+		local cur = inst.Text
+		if cur == "" then return end
+		if (plr.Name ~= "" and string.find(cur, plr.Name, 1, true))
+			or (plr.DisplayName ~= "" and string.find(cur, plr.DisplayName, 1, true)) then
+			if origTextMap[inst] == nil then
+				origTextMap[inst] = cur
+			end
+			local masked = maskTextValue(cur)
+			if masked ~= cur then
+				inst.Text = masked
+			end
+		end
+	end
+
+	local function hookMaskLabel(inst)
+		if not (inst:IsA("TextLabel") or inst:IsA("TextButton")) then return end
+		applyMaskToLabel(inst)
+		local conn = inst:GetPropertyChangedSignal("Text"):Connect(function()
+			if act.hideUsername then
+				applyMaskToLabel(inst)
+			end
+		end)
+		table.insert(hideConns, conn)
+	end
+
+	local function applyCharMask(ch)
+		if not ch then return end
+		local hum = ch:FindFirstChildOfClass("Humanoid")
+		if hum then
+			if act.hideUsername then
+				hum.DisplayName = HIDE_ALIAS
+				hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+			else
+				hum.DisplayName = plr.DisplayName
+				hum.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.Viewer
+			end
+		end
+	end
+
+	local function setHideUsername(on)
+		for _, c in ipairs(hideConns) do
+			pcall(function() c:Disconnect() end)
+		end
+		hideConns = {}
+
+		local StarterGui = game:GetService("StarterGui")
+		pcall(function()
+			StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, not on)
+		end)
+
+		applyCharMask(plr.Character)
+
+		if on then
+			table.insert(hideConns, plr.CharacterAdded:Connect(function(ch)
+				task.wait(0.2)
+				if act.hideUsername then
+					applyCharMask(ch)
+				end
+			end))
+			local pgui = plr:FindFirstChild("PlayerGui")
+			if pgui then
+				for _, d in ipairs(pgui:GetDescendants()) do
+					hookMaskLabel(d)
+				end
+				table.insert(hideConns, pgui.DescendantAdded:Connect(function(d)
+					if act.hideUsername then
+						hookMaskLabel(d)
+					end
+				end))
+			end
+		else
+			for inst, orig in pairs(origTextMap) do
+				if inst and inst.Parent then
+					pcall(function() inst.Text = orig end)
+				end
+			end
+			origTextMap = setmetatable({}, {__mode = "k"})
+		end
+	end
+
+	addToggle(slayPage, "Hide Username (Streamer)", "hideUsername", function(on)
+		setHideUsername(on)
+		statusLbl.Text = on and ("Hide Username ON (" .. HIDE_ALIAS .. ")") or "Hide Username OFF"
+	end)
+
+	-- Pengaturan Tween Speed (- / + 30 stud/s, rentang 90..450)
+	do
+		local spdCard, _, spdTitle = makeItemCard(slayPage, "Tween Speed")
+		spdTitle.Size = UDim2.new(1, -140, 1, 0)
+
+		local minusBtn = Instance.new("TextButton")
+		minusBtn.AnchorPoint = Vector2.new(1, 0.5)
+		minusBtn.Position = UDim2.new(1, -96, 0.5, 0)
+		minusBtn.Size = UDim2.fromOffset(26, 22)
+		minusBtn.BackgroundColor3 = pal.offSw
+		minusBtn.BorderSizePixel = 0
+		minusBtn.Text = "-"
+		minusBtn.Font = Enum.Font.GothamBold
+		minusBtn.TextSize = 13
+		minusBtn.TextColor3 = pal.text
+		minusBtn.ZIndex = 9
+		minusBtn.Parent = spdCard
+		round(minusBtn, 6)
+		stroke(minusBtn, Color3.fromRGB(75, 75, 85), 1)
+
+		local valLbl = Instance.new("TextLabel")
+		valLbl.AnchorPoint = Vector2.new(1, 0.5)
+		valLbl.Position = UDim2.new(1, -36, 0.5, 0)
+		valLbl.Size = UDim2.fromOffset(56, 22)
+		valLbl.BackgroundTransparency = 1
+		valLbl.Text = tostring(STEAL_TWEEN_SPEED) .. " s/s"
+		valLbl.Font = Enum.Font.GothamBold
+		valLbl.TextSize = 11
+		valLbl.TextColor3 = pal.accent
+		valLbl.ZIndex = 9
+		valLbl.Parent = spdCard
+
+		local plusBtn = Instance.new("TextButton")
+		plusBtn.AnchorPoint = Vector2.new(1, 0.5)
+		plusBtn.Position = UDim2.new(1, -6, 0.5, 0)
+		plusBtn.Size = UDim2.fromOffset(26, 22)
+		plusBtn.BackgroundColor3 = pal.offSw
+		plusBtn.BorderSizePixel = 0
+		plusBtn.Text = "+"
+		plusBtn.Font = Enum.Font.GothamBold
+		plusBtn.TextSize = 13
+		plusBtn.TextColor3 = pal.text
+		plusBtn.ZIndex = 9
+		plusBtn.Parent = spdCard
+		round(plusBtn, 6)
+		stroke(plusBtn, Color3.fromRGB(75, 75, 85), 1)
+
+		local function setTweenSpeed(v)
+			STEAL_TWEEN_SPEED = math.clamp(v, 90, 450)
+			valLbl.Text = tostring(STEAL_TWEEN_SPEED) .. " s/s"
+			statusLbl.Text = "Tween Speed: " .. tostring(STEAL_TWEEN_SPEED) .. " stud/s"
+		end
+
+		minusBtn.MouseButton1Click:Connect(function()
+			setTweenSpeed(STEAL_TWEEN_SPEED - 30)
+		end)
+		plusBtn.MouseButton1Click:Connect(function()
+			setTweenSpeed(STEAL_TWEEN_SPEED + 30)
+		end)
+	end
+
+	-- disembunyikan: Travel Method, Auto Break Start & info rows
+
+	selectCategory(1)
+
+	closeBtn.MouseButton1Click:Connect(function()
+		for k in pairs(act) do act[k] = false end
+		pcall(setHideUsername, false)
+		stealBusy = false
+		setTpPad(nil)
+		setCharNoclip(false)
+		if camConn then
+			camConn:Disconnect()
+			camConn = nil
+		end
+		if noclipConn then
+			noclipConn:Disconnect()
+			noclipConn = nil
+		end
+		sg:Destroy()
+	end)
+end
+
+-- keyless free access
+openHub({
+	key = "KEYLESS",
+	plan = "KEYLESS",
+	badge = "FREE",
+	remainingText = "Free Access",
+	expiresAt = nil
+})
+if true then return end
+
+-- skip key system kalau license key sudah diisi di atas
+local presetOk, presetInfo = validateLicense(LICENSE_KEY)
+if presetOk and presetInfo then
+	openHub(presetInfo)
+	return
+end
+
+-- auto-login dari key yang tersimpan
+local savedNote
+local savedKey, savedExp = loadSavedLicense()
+if savedKey then
+	local okS, infoS, msgS = validateLicense(savedKey, savedExp, true)
+	if okS and infoS then
+		openHub(infoS)
+		return
+	end
+	clearSavedLicense()
+	savedNote = msgS
+end
+
+-- form input key
+local authSg = Instance.new("ScreenGui")
+authSg.Name = "VeronSlayEggAuth"
+authSg.ResetOnSpawn = false
+authSg.DisplayOrder = 9999
+authSg.Parent = uiParent
+
+local authWin = Instance.new("Frame")
+authWin.Size = UDim2.fromOffset(330, 186)
+authWin.Position = UDim2.new(0.5, -165, 0.5, -93)
+authWin.BackgroundColor3 = pal.backdrop
+authWin.BorderSizePixel = 0
+authWin.Parent = authSg
+round(authWin, 10)
+stroke(authWin, pal.border, 1.2)
+
+local authBar = Instance.new("Frame")
+authBar.Size = UDim2.new(0, 3, 1, 0)
+authBar.BackgroundColor3 = pal.accentBright
+authBar.BorderSizePixel = 0
+authBar.Parent = authWin
+round(authBar, 2)
+
+local authHeader = Instance.new("Frame")
+authHeader.Position = UDim2.fromOffset(12, 8)
+authHeader.Size = UDim2.new(1, -20, 0, 42)
+authHeader.BackgroundTransparency = 1
+authHeader.Parent = authWin
+dragify(authWin, authHeader)
+
+makeVMark(authHeader, 38, 0, 2, 6, true)
+
+local authTitle = Instance.new("TextLabel")
+authTitle.Position = UDim2.fromOffset(46, 2)
+authTitle.Size = UDim2.new(1, -76, 0, 18)
+authTitle.BackgroundTransparency = 1
+authTitle.Text = "Veron Hub • Mobile"
+authTitle.Font = Enum.Font.GothamBold
+authTitle.TextSize = 13.5
+authTitle.TextColor3 = pal.text
+authTitle.TextXAlignment = Enum.TextXAlignment.Left
+authTitle.Parent = authHeader
+
+local authSub = Instance.new("TextLabel")
+authSub.Position = UDim2.fromOffset(46, 21)
+authSub.Size = UDim2.new(1, -76, 0, 15)
+authSub.BackgroundTransparency = 1
+authSub.Text = "Delta & Arceus X Edition"
+authSub.Font = Enum.Font.GothamMedium
+authSub.TextSize = 10
+authSub.TextColor3 = pal.muted
+authSub.TextXAlignment = Enum.TextXAlignment.Left
+authSub.Parent = authHeader
+
+local authClose = Instance.new("TextButton")
+authClose.AnchorPoint = Vector2.new(1, 0.5)
+authClose.Position = UDim2.new(1, 0, 0.5, 0)
+authClose.Size = UDim2.fromOffset(24, 24)
+authClose.BackgroundColor3 = pal.row
+authClose.BorderSizePixel = 0
+authClose.Text = "×"
+authClose.Font = Enum.Font.GothamBold
+authClose.TextSize = 13
+authClose.TextColor3 = pal.muted
+authClose.Parent = authHeader
+round(authClose, 6)
+stroke(authClose, pal.border, 1)
+
+local inputBox = Instance.new("Frame")
+inputBox.Position = UDim2.fromOffset(12, 56)
+inputBox.Size = UDim2.new(1, -24, 0, 34)
+inputBox.BackgroundColor3 = pal.inputBg
+inputBox.BorderSizePixel = 0
+inputBox.Parent = authWin
+round(inputBox, 7)
+local inputStroke = stroke(inputBox, pal.border, 1)
+
+local keyTag = Instance.new("TextLabel")
+keyTag.Position = UDim2.fromOffset(10, 0)
+keyTag.Size = UDim2.fromOffset(32, 34)
+keyTag.BackgroundTransparency = 1
+keyTag.Text = "KEY"
+keyTag.Font = Enum.Font.GothamBold
+keyTag.TextSize = 10
+keyTag.TextColor3 = pal.accentBright
+keyTag.TextXAlignment = Enum.TextXAlignment.Left
+keyTag.Parent = inputBox
+
+local keyInput = Instance.new("TextBox")
+keyInput.Position = UDim2.fromOffset(42, 0)
+keyInput.Size = UDim2.new(1, -48, 1, 0)
+keyInput.BackgroundTransparency = 1
+keyInput.BorderSizePixel = 0
+keyInput.ClearTextOnFocus = false
+keyInput.PlaceholderText = "VERON-X-XXXXXX-XXXX"
+keyInput.PlaceholderColor3 = pal.muted
+keyInput.Text = ""
+keyInput.Font = Enum.Font.Code
+keyInput.TextSize = 11.5
+keyInput.TextColor3 = pal.text
+keyInput.TextXAlignment = Enum.TextXAlignment.Left
+keyInput.Parent = inputBox
+
+local btnRow = Instance.new("Frame")
+btnRow.Position = UDim2.fromOffset(12, 98)
+btnRow.Size = UDim2.new(1, -24, 0, 34)
+btnRow.BackgroundTransparency = 1
+btnRow.Parent = authWin
+
+local pasteBtn = Instance.new("TextButton")
+pasteBtn.Position = UDim2.fromOffset(0, 0)
+pasteBtn.Size = UDim2.fromOffset(70, 34)
+pasteBtn.BackgroundColor3 = pal.row
+pasteBtn.BorderSizePixel = 0
+pasteBtn.Text = "Paste"
+pasteBtn.Font = Enum.Font.GothamBold
+pasteBtn.TextSize = 11
+pasteBtn.TextColor3 = pal.text
+pasteBtn.Parent = btnRow
+round(pasteBtn, 7)
+stroke(pasteBtn, pal.border, 1)
+
+local actBtn = Instance.new("TextButton")
+actBtn.Position = UDim2.fromOffset(78, 0)
+actBtn.Size = UDim2.new(1, -78, 1, 0)
+actBtn.BackgroundColor3 = pal.accent
+actBtn.BorderSizePixel = 0
+actBtn.Text = "Activate Key"
+actBtn.Font = Enum.Font.GothamBold
+actBtn.TextSize = 11
+actBtn.TextColor3 = Color3.new(1, 1, 1)
+actBtn.Parent = btnRow
+round(actBtn, 7)
+stroke(actBtn, pal.accentBright, 1)
+
+local footLbl = Instance.new("TextLabel")
+footLbl.Position = UDim2.fromOffset(12, 144)
+footLbl.Size = UDim2.fromOffset(125, 22)
+footLbl.BackgroundTransparency = 1
+footLbl.Text = "CHIMERA STORE"
+footLbl.Font = Enum.Font.GothamBold
+footLbl.TextSize = 10
+footLbl.TextColor3 = pal.muted
+footLbl.TextXAlignment = Enum.TextXAlignment.Left
+footLbl.Parent = authWin
+
+local authMsg = Instance.new("TextLabel")
+authMsg.Position = UDim2.fromOffset(138, 144)
+authMsg.Size = UDim2.new(1, -150, 0, 22)
+authMsg.BackgroundTransparency = 1
+authMsg.Text = "Day • Week • Month • Lifetime"
+authMsg.Font = Enum.Font.GothamMedium
+authMsg.TextSize = 10
+authMsg.TextColor3 = pal.muted
+authMsg.TextXAlignment = Enum.TextXAlignment.Right
+authMsg.Parent = authWin
+
+if savedNote then
+	authMsg.Text = savedNote
+	authMsg.TextColor3 = pal.err
+end
+
+pasteBtn.MouseButton1Click:Connect(function()
+	if type(getclipboard) == "function" then
+		local ok, clip = pcall(getclipboard)
+		if ok and type(clip) == "string" and clip ~= "" then
+			keyInput.Text = string.gsub(clip, "%s+", "")
+			inputStroke.Color = pal.border
+			authMsg.Text = "Pasted from clipboard"
+			authMsg.TextColor3 = pal.text
+			return
+		end
+	end
+	authMsg.Text = "Tap box & paste manually"
+	authMsg.TextColor3 = pal.err
+end)
+
+local function submitKey()
+	local ok, info, msg = validateLicense(keyInput.Text)
+	if ok and info then
+		saveLicense(info)
+		if info.expiresAt then markKeyUsed(info.key) end
+		inputStroke.Color = pal.ok
+		authMsg.Text = msg
+		authMsg.TextColor3 = pal.ok
+		task.wait(0.15)
+		authSg:Destroy()
+		openHub(info)
+	else
+		inputStroke.Color = pal.err
+		authMsg.Text = msg
+		authMsg.TextColor3 = pal.err
+	end
+end
+
+actBtn.MouseButton1Click:Connect(submitKey)
+keyInput.FocusLost:Connect(function(enterPressed)
+	if enterPressed then submitKey() end
+end)
+authClose.MouseButton1Click:Connect(function()
+	authSg:Destroy()
+end)
